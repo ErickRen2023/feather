@@ -1,6 +1,10 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const { execFileSync } = require('node:child_process')
 const publish = require('./pr-comment.cjs')
+
+const digest = '0123456789abcdef'.repeat(4)
+const runUrl = 'https://github.com/example/feather/actions/runs/42'
 
 function fixture() {
   const run = {
@@ -23,6 +27,7 @@ function fixture() {
     id: 73,
     expired: false,
     expires_at: '2026-12-29T14:00:00Z',
+    digest: `sha256:${digest}`,
   }
   const comments = []
   const failures = []
@@ -80,23 +85,58 @@ test('creates one progress comment, updates it with a direct download and remove
   const { run, comments, notify } = fixture()
   run.status = 'in_progress'
   await notify()
-  assert.match(comments[0].body, /正在构建/)
+  assert.ok(comments[0].body.endsWith(`[Building…](${runUrl})`))
   run.status = 'completed'
   await notify()
   await notify()
   assert.equal(comments.length, 1)
-  assert.ok(
-    comments[0].body.includes(
-      '[下载 Feather-macOS-PR17-abcdef01-1.zip](https://github.com/example/feather/actions/runs/42/artifacts/73)',
-    ),
+  assert.equal(
+    comments[0].body,
+    `<!-- feather-macos-preview 3.1 -->
+### Feather · macOS
+
+commit:abcdef01
+
+[Here to download](${runUrl}/artifacts/73)
+
+Expires: 2026-12-29 14:00 UTC
+
+SHA-256: \`${digest}\``,
   )
-  assert.match(comments[0].body, /2026-12-29 14:00 UTC/)
   run.run_attempt++
   run.conclusion = 'failure'
   await notify()
   assert.equal(comments.length, 1)
-  assert.match(comments[0].body, /未通过/)
-  assert.doesNotMatch(comments[0].body, /artifacts/)
+  assert.ok(comments[0].body.endsWith(`[Build failed](${runUrl})`))
+  assert.doesNotMatch(comments[0].body, /artifacts|Expires|SHA-256/)
+  run.conclusion = 'cancelled'
+  await notify()
+  assert.ok(comments[0].body.endsWith(`[Build cancelled](${runUrl})`))
+})
+
+test('build summary uses the upload URL, retention period and raw digest', () => {
+  const summary = execFileSync(process.execPath, [require.resolve('./macos-preview.cjs')], {
+    encoding: 'utf8',
+    env: {
+      HEAD_SHA: 'abcdef0123456789',
+      DOWNLOAD_URL: `${runUrl}/artifacts/73`,
+      RETENTION_DAYS: '14',
+      ARTIFACT_DIGEST: digest,
+    },
+  })
+  assert.equal(
+    summary,
+    `### Feather · macOS
+
+commit:abcdef01
+
+[Here to download](${runUrl}/artifacts/73)
+
+Expires in 14 days
+
+SHA-256: \`${digest}\`
+`,
+  )
 })
 
 test('handles a fork without pull_requests and leaves user-written comments alone', async () => {
@@ -147,6 +187,7 @@ test('a rerun only links its own unexpired ZIP, even when artifacts from the fir
   f.run.run_attempt = 2
   await f.notify()
   assert.equal(f.failures.length, 1)
+  assert.ok(f.comments[0].body.endsWith(`[Download unavailable](${runUrl})`))
   assert.doesNotMatch(f.comments[0].body, /artifacts/)
   f.zip.name = 'Feather-macOS-PR17-abcdef01-2.zip'
   f.zip.expired = true
