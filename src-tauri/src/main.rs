@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod git;
+mod java;
 #[cfg(target_os = "macos")]
 mod menu;
 mod project;
@@ -129,6 +130,68 @@ async fn export_file(app: tauri::AppHandle, name: String, text: String) -> Resul
 }
 
 #[tauri::command]
+async fn java_jdk(app: tauri::AppHandle, action: String) -> Result<Option<java::Jdk>, String> {
+    let config = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("jdk-home");
+    tauri::async_runtime::spawn_blocking(move || {
+        let selected = match action.as_str() {
+            "status" => return java::configured(&config),
+            "auto" => None,
+            "select" => {
+                let mut picker = app.dialog().file().set_title("选择 JDK 主目录");
+                if let Some(window) = app.get_webview_window("main") {
+                    picker = picker.set_parent(&window);
+                }
+                let Some(folder) = picker.blocking_pick_folder() else {
+                    return java::configured(&config);
+                };
+                Some(folder.into_path().map_err(|e| e.to_string())?)
+            }
+            _ => return Err("无效的 JDK 设置".into()),
+        };
+        let jdk = java::configure(&config, selected.as_deref())?;
+        app.state::<java::Service>().stop();
+        Ok(jdk)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn java_analyze(
+    app: tauri::AppHandle,
+    state: State<'_, ActiveProject>,
+    id: Option<u64>,
+    path: String,
+    text: String,
+    pos: Option<u32>,
+) -> Result<Option<java::Report>, String> {
+    let config = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("jdk-home");
+    let project = id.map(|id| state.get(id)).transpose()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(jdk) = java::configured(&config)? else {
+            return Ok(None);
+        };
+        if let Some(root) = &project {
+            root.resolve(&path)?;
+        }
+        let folder = project.as_ref().and_then(|p| p.directory().ok());
+        app.state::<java::Service>()
+            .analyze(&jdk.home, folder, &path, &text, pos)
+            .map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn git_action(
     state: State<'_, ActiveProject>,
     id: u64,
@@ -197,8 +260,11 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(ActiveProject::default())
+        .manage(java::Service::default())
         .invoke_handler(tauri::generate_handler![
             titlebar_metrics,
+            java_jdk,
+            java_analyze,
             git_action,
             choose_project,
             export_file,

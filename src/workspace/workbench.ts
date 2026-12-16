@@ -16,6 +16,7 @@ import { CaretHistory, mirrored, navigating, place, type Place } from './history
 import { closeHoverTooltips, EditorView } from '@codemirror/view'
 import { setDiagnostics } from '@codemirror/lint'
 import { LanguageClient } from '../language/client'
+import { analyzeJava, type JavaSource } from '../language/java'
 import { fileName, parent, type Issue, type Location, type SymbolInfo } from '../language/model'
 import { exampleStorage, firstTabs, mainFile, MAX_SIZE, type Storage } from './storage'
 
@@ -27,6 +28,7 @@ export type Buffer = {
   saveError?: string
   composing?: boolean
   reload?: number
+  library?: boolean
 }
 export type Panel = 'project' | 'search' | 'structure' | 'bookmarks'
 export type ResultPanel = 'issues' | 'references' | 'definitions' | 'related'
@@ -69,6 +71,9 @@ export class Workbench {
   private analysis = 0
   private timer?: number
   private messageTimer?: number
+  // Library buffers never enter the project index, writable storage or Git session.
+  private libraries = new Map<string, Buffer>()
+  private javaError = ''
   private saving = new Map<Buffer, Promise<boolean>>()
   private scheduled = new Map<Buffer, number>()
   readonly subscribe = (cb: () => void) => {
@@ -188,6 +193,7 @@ export class Workbench {
       void this.git.refresh().catch(() => {})
     this.message = ''
     this.tabs = []
+    this.libraries.clear()
     this.documents.clear()
     this.bookmarks = readBookmarks(project)
     this.history = new CaretHistory()
@@ -271,7 +277,7 @@ export class Workbench {
         const files = new Set(listing.entries.filter((e) => !e.folder).map((e) => e.path))
         // Refresh all clean open buffers after a branch operation, including inactive split views.
         for (const b of [...this.tabs]) {
-          if (this.needsSave(b)) continue
+          if (b.library || this.needsSave(b)) continue
           let raw: string | null = null
           if (files.has(b.path) || listing.truncated) {
             try {
@@ -292,7 +298,7 @@ export class Workbench {
       this.client?.dispose()
       this.client = new LanguageClient()
       this.documents.clear()
-      for (const b of this.tabs) this.addDocument(b.path, b.text)
+      for (const b of this.tabs) if (!b.library) this.addDocument(b.path, b.text)
       void this.index()
       if (!reloadClean) this.alert('已刷新项目索引，保留已打开的编辑内容')
     } catch (e) {
@@ -412,7 +418,7 @@ export class Workbench {
     this.dismissCandidates()
     const seq = ++this.navigating
     try {
-      let buffer = this.tabs.find((t) => t.path === path)
+      let buffer = this.tabs.find((t) => t.path === path) ?? this.libraries.get(path)
       if (!buffer) buffer = await this.read(path)
       if (seq !== this.navigating) return
       const groups = this.panes
@@ -428,8 +434,10 @@ export class Workbench {
       if (!same) this.leave()
       if (!this.tabs.includes(buffer)) this.tabs.push(buffer)
       if (!group.tabs.includes(buffer)) group.tabs.push(buffer)
-      this.addDocument(path, buffer.text)
-      this.reveal(path)
+      if (!buffer.library) {
+        this.addDocument(path, buffer.text)
+        this.reveal(path)
+      }
       this.current = group
       const mounted = group.active === buffer && group.view
       group.active = buffer
@@ -489,7 +497,7 @@ export class Workbench {
     for (const b of removing) {
       this.cancelAutoSave(b)
       this.tabs = this.tabs.filter((t) => t !== b)
-      this.addDocument(b.path, b.saved)
+      if (!b.library) this.addDocument(b.path, b.saved)
     }
     this.layout = prune(this.layout) ?? pane()
     if (!this.panes.includes(this.current)) this.current = this.panes[0]
@@ -608,6 +616,7 @@ export class Workbench {
   }
   async save(buffer = this.active, silent = false): Promise<boolean> {
     if (!buffer || !this.tabs.includes(buffer)) return false
+    if (buffer.library) return true
     this.cancelAutoSave(buffer)
     const pending = this.saving.get(buffer)
     if (pending) {
@@ -679,6 +688,7 @@ export class Workbench {
     return results.every(Boolean) && !this.tabs.some((b) => this.needsSave(b))
   }
   changed(b: Buffer, text: string) {
+    if (b.library) return
     this.dismissCandidates()
     const before = dirty(b)
     b.text = text
@@ -690,19 +700,57 @@ export class Workbench {
   }
   sync() {
     const b = this.active
-    if (b) this.sendDocument(b.path, b.text)
+    if (b && !b.library) this.sendDocument(b.path, b.text)
+  }
+  jdkChanged() {
+    this.javaError = ''
+    this.dismissCandidates()
+    for (const group of this.panes) {
+      const libraries = group.tabs.filter((t) => t.library)
+      if (libraries.length) this.closeTabs(group, libraries)
+    }
+    for (const path of this.libraries.keys()) this.history.forget(path)
+    this.libraries.clear()
+    this.inspect(0)
+  }
+  private openLibrary({ path, text, from, to }: JavaSource) {
+    if (!this.libraries.has(path)) {
+      // Retain recently closed sources for Back/Forward, even across split panes.
+      if (this.libraries.size >= 16) {
+        for (const [name, buffer] of this.libraries) {
+          if (this.tabs.includes(buffer)) continue
+          this.history.forget(name)
+          this.libraries.delete(name)
+          break
+        }
+      }
+      this.libraries.set(path, { path, text, saved: text, original: text, library: true })
+    }
+    return this.open(path, { path, from, to })
   }
   inspect(delay = 350) {
     const seq = ++this.analysis
     window.clearTimeout(this.timer)
     const b = this.active
-    if (!b || b.text.length > 500000 || !this.pluginEnabled(b.path)) return
+    if (!b || b.library || b.text.length > 500000 || !this.pluginEnabled(b.path)) return
     this.timer = window.setTimeout(async () => {
       if (seq !== this.analysis || b !== this.active) return
       this.sync()
       try {
         const result = await this.client.ask('inspect', b.path)
         if (seq !== this.analysis || b !== this.active) return
+        if (pluginFor(b.path)?.id === 'Java') {
+          try {
+            const native = await analyzeJava(this.project.nativeId, b.path, b.text)
+            if (seq !== this.analysis || b !== this.active) return
+            if (native) result.issues = native.issues
+            this.javaError = ''
+          } catch (error) {
+            if (seq !== this.analysis || b !== this.active) return
+            if (this.javaError !== String(error)) this.alert(error)
+            this.javaError = String(error)
+          }
+        }
         this.issues = result.issues
         this.symbols = result.symbols
         if (this.editor) this.editor.dispatch(setDiagnostics(this.editor.state, this.issues))
@@ -761,7 +809,7 @@ export class Workbench {
   async navigate(pos: number, explicitReferences = false) {
     this.dismissCandidates()
     const b = this.active
-    if (!b) return
+    if (!b || b.library) return
     if (!this.pluginEnabled(b.path)) {
       this.alert(pluginFor(b.path)?.id + ' 插件已停用')
       return
@@ -781,6 +829,27 @@ export class Workbench {
         hits = await this.client.ask('definition', b.path, pos)
         if (stale()) return
         refs = hits.some((h) => h.path === b.path && h.from <= pos && pos <= h.to)
+        if (!refs && word && pluginFor(b.path)?.id === 'Java') {
+          let target: JavaSource | null | undefined
+          try {
+            const report = await analyzeJava(this.project.nativeId, b.path, b.text, pos)
+            if (stale()) return
+            if (!report && !hits.length)
+              return this.alert('跳转到 Java 库需要桌面版和本机 JDK，请检查「语言插件 → Java」')
+            target = report?.target
+          } catch (error) {
+            if (stale()) return
+            if (!hits.length) return this.alert(error)
+          }
+          if (target) {
+            this.editor?.dispatch({
+              selection: { anchor: pos },
+              annotations: navigating.of(true),
+              effects: closeHoverTooltips,
+            })
+            return void this.openLibrary(target)
+          }
+        }
       }
       if (refs) {
         hits = await this.client.ask('references', b.path, pos)
@@ -829,7 +898,7 @@ export class Workbench {
     this.notify()
   }
   bookmark(pos = this.editor?.state.selection.main.head, digit?: BookmarkDigit) {
-    if (!this.active || !this.editor || pos === undefined) return
+    if (!this.active || this.active.library || !this.editor || pos === undefined) return
     const { from, number } = this.editor.state.doc.lineAt(pos)
     const path = this.active.path
     const old = this.bookmarks.find((m) => m.path === path && m.line === number)

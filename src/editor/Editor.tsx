@@ -63,12 +63,12 @@ class NumberedBookmark extends GutterMarker {
     return number
   }
 }
-function preferences(wb: Workbench, path: string, settings: Settings) {
+function preferences(wb: Workbench, path: string, settings: Settings, library = false) {
   return [
     indentUnit.of(' '.repeat(settings.indent)),
     EditorState.tabSize.of(settings.indent),
     settings.wrap ? EditorView.lineWrapping : [],
-    wb.pluginEnabled(path)
+    !library && wb.pluginEnabled(path)
       ? [assistance(wb, path, settings.suggest), navigation(wb, path, settings.keymap)]
       : [],
     settings.sticky && wb.pluginEnabled(path) ? stickyHeaders : [],
@@ -112,6 +112,14 @@ export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, gro
         doc: b.text,
         extensions: [
           EditorState.phrases.of(phrases),
+          b.library
+            ? [
+                EditorState.readOnly.of(true),
+                EditorView.editable.of(false),
+                EditorView.contentAttributes.of({ tabindex: '0', 'aria-readonly': 'true' }),
+                EditorState.transactionFilter.of((tr) => (tr.docChanged ? [] : tr)),
+              ]
+            : [],
           lineNumbers(),
           highlightActiveLineGutter(),
           highlightSpecialChars(),
@@ -183,7 +191,7 @@ export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, gro
   }, [b, wb, group])
   useLayoutEffect(() => {
     const view = group.view
-    if (view) view.dispatch({ effects: prefs.reconfigure(preferences(wb, b.path, settings)) })
+    if (view) view.dispatch({ effects: prefs.reconfigure(preferences(wb, b.path, settings, b.library)) })
   }, [
     b,
     wb,

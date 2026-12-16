@@ -7,6 +7,7 @@ export type Entry = { path: string; folder: boolean; size: number }
 type Listing = { entries: Entry[]; truncated?: boolean; branch?: string }
 type NativeProject = Listing & { name: string; id: number; single: boolean; bookmark_id: string }
 export type Storage = Listing & {
+  nativeId?: number
   bookmarkId?: string
   git?: (request: import('./git').GitRequest) => Promise<unknown>
   name: string
@@ -90,6 +91,7 @@ async function chooseNative(single: boolean, external: boolean): Promise<Storage
   const { id } = info
   return {
     ...info,
+    nativeId: id,
     bookmarkId: info.bookmark_id,
     git: info.single ? undefined : (request) => invoke('git_action', { id, request }),
     mode: 'disk',

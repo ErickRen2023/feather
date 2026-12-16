@@ -450,3 +450,40 @@
     font-size: 11px;
   }
 }
+
+.jdk-settings {
+  margin: 0 0 8px 45px;
+  padding: 8px 12px 12px;
+  background: var(--bar);
+  border-radius: 0 0 6px 6px;
+  font-size: 12px;
+}
+.jdk-settings small,
+.jdk-settings code {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.jdk-settings code {
+  user-select: text;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+  font: 11px/1.6 var(--mono);
+  color: var(--title);
+}
+.jdk-settings [role='alert'] {
+  color: var(--red);
+}
+.jdk-settings .prefs-row {
+  flex-wrap: wrap;
+}
+.jdk-settings button,
+.jdk-toggle {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.jdk-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}

@@ -1,0 +1,155 @@
+import { test, expect, type Page } from '@playwright/test'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { buildBridge, connectDesktop } from './desktop'
+
+const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
+const code = (p: Page) => p.locator('.cm-content')
+const active = (p: Page) => p.locator('[role=tab][aria-selected=true]')
+const station = readFileSync('examples/nimbus/tools/Station.java', 'utf8')
+const bad = station.trimEnd().slice(0, -1) + '\n    String a = 1;\n}\n'
+async function replace(p: Page, text: string) {
+  await code(p).focus()
+  await p.keyboard.press(mod + '+a')
+  await p.keyboard.insertText(text)
+}
+async function javaSettings(p: Page) {
+  await button(p, '编辑器设置').click()
+  await button(p, '语言插件').click()
+  await p.getByLabel('搜索语言插件').fill('.java')
+  await button(p, '配置 JDK').click()
+}
+
+test('browser catches issue #3 in the sample, clears the error on correction and respects the Java toggle', async ({
+  page: p,
+}) => {
+  await p.goto('/')
+  await p.getByRole('treeitem', { name: 'Station.java' }).click()
+  await expect(active(p)).toContainText('Station.java')
+  await replace(p, bad)
+  await expect(p.locator('.cm-lintRange-error')).toHaveText('1')
+  await p.locator('.check-code').click()
+  await expect(p.locator('.issue')).toContainText('int')
+  await expect(p.locator('.issue')).toContainText('第 17 行')
+  await javaSettings(p)
+  await expect(p.locator('.jdk-settings')).toContainText('网页版')
+  await p.getByRole('switch', { name: 'Java', exact: true }).click()
+  await expect(p.locator('.issue,.cm-lintRange-error')).toHaveCount(0)
+  await p.getByRole('switch', { name: 'Java', exact: true }).click()
+  await p.keyboard.press('Escape')
+  await expect(p.locator('.issue')).toHaveCount(1)
+  await replace(p, bad.replace('String a = 1;', 'String a = "ok";'))
+  await expect(p.locator('.issue,.cm-lintRange-error')).toHaveCount(0)
+  await replace(p, 'class Station { String name = ; }')
+  await expect(p.locator('.issue').first()).toContainText('语法')
+})
+
+test.describe('desktop Java', () => {
+  let folder: string
+  test.beforeAll(buildBridge)
+  test.beforeEach(async ({ page: p }) => {
+    test.skip(
+      spawnSync('javac', ['-version']).status !== 0,
+      'A JDK is required for the desktop integration tests',
+    )
+    folder = mkdtempSync(join(tmpdir(), 'feather java-'))
+    await connectDesktop(p, folder)
+  })
+  test.afterEach(async ({ page: p }) => {
+    await p.close()
+    if (folder) rmSync(folder, { recursive: true, force: true })
+  })
+  test('checks unsaved edits with javac, persists JDK choice and opens String without enabling writes', async ({
+    page: p,
+  }) => {
+    const path = join(folder, 'Main.java')
+    const source = 'class Main { String message() { return "hello"; } }'
+    writeFileSync(path, source)
+    await p.addInitScript(() =>
+      localStorage.setItem('feather.prefs', JSON.stringify({ autoSave: false })),
+    )
+    await p.goto('/')
+    await expect(active(p)).toContainText('Main.java')
+    await javaSettings(p)
+    await button(p, '选择 JDK 目录').click()
+    await expect(p.locator('.jdk-settings')).toContainText('自定义')
+    await p.reload()
+    await expect(active(p)).toContainText('Main.java')
+    await javaSettings(p)
+    await expect(p.locator('.jdk-settings')).toContainText('自定义')
+    await button(p, '恢复自动检测').click()
+    await expect(p.locator('.jdk-settings')).toContainText('自动检测')
+    await p.keyboard.press('Escape')
+    await replace(p, source.replace('"hello"', '123'))
+    await expect(p.locator('.cm-lintRange-error')).toHaveText('123')
+    await p.locator('.check-code').click()
+    await expect(p.locator('.issue')).toContainText('String')
+    expect(readFileSync(path, 'utf8')).toBe(source)
+    await replace(p, source)
+    await expect(p.locator('.issue,.cm-lintRange-error')).toHaveCount(0)
+    await code(p)
+      .getByText('String', { exact: true })
+      .click({ modifiers: [mod] })
+    await expect(active(p)).toContainText('String.java')
+    await expect(p.locator('.crumbs')).toContainText('java.base/java/lang')
+    await expect(code(p)).toHaveAttribute('contenteditable', 'false')
+    await expect(code(p)).toContainText('class String')
+    await expect(p.locator('.save-status')).toContainText('只读')
+    await p.keyboard.press(mod + '+s')
+    await p.keyboard.press('Alt+ArrowLeft')
+    await expect(active(p)).toContainText('Main.java')
+    await p.keyboard.press('Alt+ArrowRight')
+    await expect(active(p)).toContainText('String.java')
+    expect(readFileSync(path, 'utf8')).toBe(source)
+  })
+  test('resolves a real local JAR with sources and a binary-only class', async ({ page: p }) => {
+    const bin = join(folder, 'classes'),
+      libs = join(folder, 'libs')
+    mkdirSync(libs)
+    mkdirSync(bin)
+    // Keep the dependency's source outside the editor project so only the JAR can satisfy the jump.
+    const external = mkdtempSync(join(tmpdir(), 'feather-jar-src-'))
+    try {
+      mkdirSync(join(external, 'demo'))
+      for (const name of ['Greeter', 'Binary']) {
+        const file = 'demo/' + name + '.java'
+        writeFileSync(
+          join(external, file),
+          'package demo; public class ' +
+            name +
+            ' { public static String message() { return "Jar source"; } }',
+        )
+        execFileSync('javac', ['-proc:none', '-d', bin, file], { cwd: external })
+        execFileSync('jar', ['cf', join(libs, name + '.jar'), '-C', bin, 'demo/' + name + '.class'])
+        if (name === 'Greeter')
+          execFileSync('jar', ['cf', join(libs, name + '-sources.jar'), file], { cwd: external })
+      }
+    } finally {
+      rmSync(external, { recursive: true, force: true })
+    }
+    writeFileSync(
+      join(folder, 'Main.java'),
+      'import demo.Greeter; import demo.Binary;\nclass Main { String s = Greeter.message(); Binary b; }',
+    )
+    await p.goto('/')
+    await expect(active(p)).toContainText('Main.java')
+    await code(p)
+      .getByText('Greeter', { exact: true })
+      .last()
+      .click({ modifiers: [mod] })
+    await expect(active(p)).toContainText('Greeter.java')
+    await expect(code(p)).toContainText('Jar source')
+    await expect(code(p)).toHaveAttribute('contenteditable', 'false')
+    await p.keyboard.press('Alt+ArrowLeft')
+    await code(p)
+      .getByText('Binary', { exact: true })
+      .first()
+      .click({ modifiers: [mod] })
+    await expect(active(p)).toContainText('Binary.java')
+    await expect(p.locator('.save-status')).toContainText('类声明')
+    await expect(code(p)).toContainText('message()')
+  })
+})

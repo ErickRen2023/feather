@@ -190,21 +190,41 @@ test('named scheme persists editor and syntax colors separately, and can be rese
   await b(p, '删除自定义方案').click()
   await expect(b(p, 'Cloud')).toHaveCount(0)
 })
+test('settings discard disabled languages removed from the catalogue and keep Java preferences', async ({
+  page: p,
+}) => {
+  await p.evaluate(() =>
+    localStorage.setItem(
+      'feather.prefs',
+      JSON.stringify({ disabledPlugins: ['EBNF', 'Java', 'Solr', 'Java'] }),
+    ),
+  )
+  await p.reload()
+  await settings(p, '语言插件')
+  await expect(p.locator('.settings-pane')).toContainText('已启用 28 / 29')
+  await p.getByLabel('搜索语言插件').fill('JDK')
+  await expect(toggle(p, 'Java')).toHaveAttribute('aria-checked', 'false')
+  await expect(p.locator('.plugin-row')).toHaveCount(1)
+  await toggle(p, 'Java').click()
+  await expect(p.locator('.settings-pane')).toContainText('已启用 29 / 29')
+})
 test('one global plugin button toggles the entire list even while searching', async ({ page: p }) => {
   await settings(p, '语言插件')
   const bulk = p.getByRole('button', { name: /^全部(开启|关闭)$/ })
   await expect(bulk).toHaveCount(1)
   await expect(bulk).toHaveText('全部关闭')
+  const count = await p.locator('.plugin-row').count()
+  expect(count).toBe(29)
   await p.getByLabel('搜索语言插件').fill('Python')
   await bulk.click()
   await expect(bulk).toHaveText('全部开启')
-  await expect(p.locator('.settings-pane')).toContainText('已启用 0 / 143')
+  await expect(p.locator('.settings-pane')).toContainText(`已启用 0 / ${count}`)
   await expect(p.locator('.status-language')).toContainText('纯文本')
   await p.reload()
   await settings(p, '语言插件')
-  await expect(p.locator('.plugin-row.disabled')).toHaveCount(143)
+  await expect(p.locator('.plugin-row.disabled')).toHaveCount(count)
   await toggle(p, 'Python').click()
-  await expect(p.locator('.plugin-row.disabled')).toHaveCount(142)
+  await expect(p.locator('.plugin-row.disabled')).toHaveCount(count - 1)
   await expect(bulk).toHaveText('全部开启')
   await bulk.click()
   await expect(bulk).toHaveText('全部关闭')

@@ -19,7 +19,9 @@ import { remapBookmarks } from '../src/workspace/bookmarks'
 
 describe('language plugins', () => {
   it('loads each registered grammar and treats matching variants as separate plugins', async () => {
-    expect(new Set(plugins.map((p) => p.id)).size).toBe(143)
+    expect(new Set(plugins.map((p) => p.id)).size).toBe(29)
+    for (const path of ['main.ebnf', 'main.tiki', 'main.solr', 'main.fcl'])
+      expect(pluginFor(path)).toBeUndefined()
     for (const plugin of plugins) {
       const paths = [
         ...plugin.extensions.map((e) => 'main.' + e),

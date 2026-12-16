@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import {
   Blocks,
   CaseSensitive,
+  ChevronDown,
   Check,
   Copy,
   Keyboard,
@@ -19,6 +20,7 @@ import { bindings, shortcutLabel, usesWheel } from '../input/keymap'
 import { Modal } from './Dialogs'
 import { Tool } from './Icons'
 import { KeymapPanel } from './KeymapPanel'
+import { JdkSettings } from './JdkSettings'
 
 type Props = { settings: Settings; change: (patch: Partial<Settings>) => void }
 const pages = [
@@ -529,14 +531,19 @@ function Colors({ settings: s, change }: Props) {
 }
 
 const engineLabels = { typescript: 'TypeScript 语言服务', index: '语法树与符号索引', syntax: '语法高亮' }
-function Plugins({ settings: s, change }: Props) {
+function Plugins({ settings: s, change, onJdkChange }: Props & { onJdkChange: () => void }) {
+  const [showJdk, setShowJdk] = useState(false)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('全部')
   const disabled = s.disabledPlugins
   const list = plugins.filter(
     (plugin) =>
       (filter === '全部' || disabled.includes(plugin.id) === (filter === '已停用')) &&
-      [plugin.id, ...plugin.extensions.map((ext) => '.' + ext)]
+      [
+        plugin.id,
+        plugin.id === 'Java' ? 'JDK Java 解析器' : '',
+        ...plugin.extensions.map((ext) => '.' + ext),
+      ]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -578,30 +585,43 @@ function Plugins({ settings: s, change }: Props) {
         {list.map(({ id, extensions, engine }) => {
           const off = disabled.includes(id)
           return (
-            <div className={'setting-row plugin-row' + (off ? ' disabled' : '')} key={id}>
-              <span className="plugin-symbol">
-                {id.length <= 3
-                  ? id
-                  : id.match(/[A-Z]/g)?.length === 2
-                    ? id.match(/[A-Z]/g)?.join('')
-                    : id.slice(0, 2)}
-              </span>
-              <div className="truncate">
-                {id}
-                <small className="truncate">
-                  {engineLabels[engine]}　{extensions.map((ext) => '.' + ext).join('  ')}
-                </small>
+            <Fragment key={id}>
+              <div className={'setting-row plugin-row' + (off ? ' disabled' : '')}>
+                <span className="plugin-symbol">
+                  {id.length <= 3
+                    ? id
+                    : id.match(/[A-Z]/g)?.length === 2
+                      ? id.match(/[A-Z]/g)?.join('')
+                      : id.slice(0, 2)}
+                </span>
+                <div className="truncate">
+                  {id}
+                  <small className="truncate">
+                    {id === 'Java' ? 'Java 解析器' : engineLabels[engine]}
+                    {extensions.length > 0 && ' · ' + extensions.map((ext) => '.' + ext).join('  ')}
+                  </small>
+                </div>
+                {id === 'Java' && (
+                  <button
+                    className="prefs-link jdk-toggle"
+                    aria-expanded={showJdk}
+                    onClick={() => setShowJdk((v) => !v)}
+                  >
+                    配置 JDK <ChevronDown size={13} />
+                  </button>
+                )}
+                <Toggle
+                  label={id}
+                  checked={!off}
+                  toggle={() =>
+                    change({
+                      disabledPlugins: off ? disabled.filter((name) => name !== id) : [...disabled, id],
+                    })
+                  }
+                />
               </div>
-              <Toggle
-                label={id}
-                checked={!off}
-                toggle={() =>
-                  change({
-                    disabledPlugins: off ? disabled.filter((name) => name !== id) : [...disabled, id],
-                  })
-                }
-              />
-            </div>
+              {id === 'Java' && showJdk && <JdkSettings changed={onJdkChange} />}
+            </Fragment>
           )
         })}
         {!list.length && <p>没有符合条件的语言插件</p>}
@@ -609,7 +629,12 @@ function Plugins({ settings: s, change }: Props) {
     </>
   )
 }
-export function Preferences({ settings: s, change, close }: Props & { close: () => void }) {
+export function Preferences({
+  settings: s,
+  change,
+  close,
+  onJdkChange,
+}: Props & { close: () => void; onJdkChange: () => void }) {
   const [page, select] = useState(0)
   const props = { settings: s, change }
   return (
@@ -632,7 +657,7 @@ export function Preferences({ settings: s, change, close }: Props & { close: () 
           {page === 0 && <General {...props} />}
           {page === 1 && <Fonts {...props} />}
           {page === 2 && <Colors {...props} />}
-          {page === 3 && <Plugins {...props} />}
+          {page === 3 && <Plugins {...props} onJdkChange={onJdkChange} />}
           {page === 4 && <KeymapPanel map={s.keymap} change={(keymap) => change({ keymap })} />}
         </div>
       </div>
