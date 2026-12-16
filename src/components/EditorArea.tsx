@@ -1,0 +1,271 @@
+import { createPortal } from 'react-dom'
+import { useRef, useLayoutEffect, useState, type PointerEvent, type ReactNode } from 'react'
+import { X, Check, CircleAlert, ChevronRight } from 'lucide-react'
+import { Editor } from '../editor/Editor'
+import type { Settings } from '../editor/settings'
+import { fileName, parent } from '../language/model'
+import { dirty, type Buffer, type Workbench } from '../workspace/workbench'
+import type { Edge, Layout, Pane } from '../workspace/layout'
+import { FileIcon } from './Icons'
+import './panes.css'
+
+type Props = {
+  wb: Workbench
+  settings: Settings
+  layout: Layout
+  empty: ReactNode
+  close: (group: Pane, tabs: Buffer[]) => void
+  menu: (
+    name: 'gutter' | 'code' | 'tab',
+    x: number,
+    y: number,
+    tab: Buffer,
+    group: Pane,
+    pos?: number,
+  ) => void
+}
+type Drop = {
+  group: Pane
+  edge?: Edge
+  index?: number
+  rect: { top: number; left: number; width: number; height: number }
+}
+function dropTarget(wb: Workbench, x: number, y: number): Drop | undefined {
+  const host = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-pane]')
+  if (!host) return
+  const group = wb.panes.find((g) => g.id === Number(host.dataset.pane))
+  if (!group) return
+  const rect = host.getBoundingClientRect()
+  const strip = host.querySelector('.tabs')!.getBoundingClientRect()
+  if (y <= strip.bottom) {
+    const tabs = [...host.querySelectorAll('.tab')].map((el) => el.getBoundingClientRect())
+    const index = tabs.filter((t) => x > t.left + t.width / 2).length
+    const line = tabs[index]?.left ?? tabs.at(-1)?.right ?? rect.left
+    return {
+      group,
+      index,
+      rect: { top: strip.top, left: Math.min(line, strip.right - 3), width: 3, height: strip.height },
+    }
+  }
+  const box = {
+    left: rect.left,
+    top: strip.bottom,
+    width: rect.width,
+    height: rect.bottom - strip.bottom,
+  }
+  const dx = (x - box.left) / box.width,
+    dy = (y - box.top) / box.height
+  const nearest = Math.min(dx, 1 - dx, dy, 1 - dy)
+  if (nearest > 0.26) return { group, rect: box }
+  const edge = nearest === dx ? 'left' : nearest === 1 - dx ? 'right' : nearest === dy ? 'top' : 'bottom'
+  if (edge === 'left' || edge === 'right') {
+    box.width /= 2
+    if (edge === 'right') box.left += box.width
+  } else {
+    box.height /= 2
+    if (edge === 'bottom') box.top += box.height
+  }
+  return { group, edge, rect: box }
+}
+function EditorGroup({ wb, settings, layout: g, empty, close, menu }: Props & { layout: Pane }) {
+  const strip = useRef<HTMLDivElement>(null)
+  const b = g.active
+  const active = wb.current === g
+  const [drop, setDrop] = useState<Drop>()
+  const drag = useRef<{ x: number; y: number; tab: Buffer; dragged: boolean } | undefined>(undefined)
+  const suppress = useRef(false)
+  useLayoutEffect(() => {
+    strip.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [b, g.tabs.length, active])
+  function finish(e: PointerEvent) {
+    const start = drag.current
+    drag.current = undefined
+    setDrop(undefined)
+    if (!start || (!start.dragged && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 6)) return
+    suppress.current = true
+    const target = dropTarget(wb, e.clientX, e.clientY)
+    if (!target) return
+    wb.moveTab(g, start.tab, target.group, target.edge, target.index, e.altKey)
+  }
+  return (
+    <section
+      className={'editor-group' + (active ? ' current' : '')}
+      data-pane={g.id}
+      onFocusCapture={() => wb.selectPane(g)}
+      onPointerDownCapture={(e) => {
+        if (!(e.target as Element).closest('.tabs')) wb.beginPointer(g)
+      }}
+    >
+      <div className="tab-row">
+        <div
+          className="tabs"
+          ref={strip}
+          role="tablist"
+          onWheel={(e) => {
+            if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY
+          }}
+          onPointerMove={(e) => {
+            const start = drag.current
+            if (!start) return
+            if (!start.dragged && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 6) return
+            start.dragged = true
+            setDrop(dropTarget(wb, e.clientX, e.clientY))
+          }}
+          onPointerUp={finish}
+          onLostPointerCapture={() => {
+            drag.current = undefined
+            setDrop(undefined)
+          }}
+        >
+          {g.tabs.map((t) => (
+            <div
+              key={t.path}
+              className={'tab' + (t === b ? ' active' : '') + (dirty(t) ? ' modified' : '')}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                menu('tab', e.clientX, e.clientY, t, g)
+              }}
+              onAuxClick={(e) => {
+                if (e.button === 1) close(g, [t])
+              }}
+              onClick={(e) => {
+                if (!suppress.current && !(e.target as Element).closest('.close-tab'))
+                  void wb.open(t.path, undefined, true, g)
+                suppress.current = false
+              }}
+              onPointerDown={(e) => {
+                if (e.button === 0 && !(e.target as Element).closest('.close-tab')) {
+                  e.preventDefault()
+                  suppress.current = false
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                  drag.current = { tab: t, x: e.clientX, y: e.clientY, dragged: false }
+                }
+              }}
+            >
+              <button role="tab" aria-selected={t === b} title={t.path}>
+                <FileIcon path={t.path} />
+                {fileName(t.path)}
+              </button>
+              <button
+                className="close-tab"
+                title={'关闭 ' + fileName(t.path)}
+                aria-label={'关闭 ' + t.path}
+                onClick={() => close(g, [t])}
+              >
+                <X size={14} />
+                {dirty(t) && <i className="dot" />}
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+      {b ? (
+        <>
+          <div className="breadcrumb">
+            <div className="crumbs">
+              {!wb.project.single && (
+                <>
+                  <button
+                    onClick={() => {
+                      wb.panel = 'project'
+                      wb.reveal(b.path)
+                      wb.notify()
+                    }}
+                  >
+                    {wb.project.name}
+                  </button>
+                  {parent(b.path)
+                    .split('/')
+                    .filter(Boolean)
+                    .map((part, i) => (
+                      <span key={i}>
+                        <ChevronRight size={13} />
+                        {part}
+                      </span>
+                    ))}
+                  <ChevronRight size={13} />
+                </>
+              )}
+              <span>
+                <FileIcon path={b.path} />
+                {fileName(b.path)}
+              </span>
+            </div>
+            <div className="spacer" />
+            {active && (
+              <button
+                className={'check-code ' + (wb.issues.length ? 'warning' : '')}
+                title={wb.issues.length ? '查看当前文件问题' : '当前文件没有已知问题'}
+                onClick={() => wb.showResults(wb.results === 'issues' ? null : 'issues')}
+              >
+                {wb.issues.length ? (
+                  <>
+                    <CircleAlert size={15} />
+                    {wb.issues.length}
+                  </>
+                ) : (
+                  <Check size={16} />
+                )}
+              </button>
+            )}
+          </div>
+          <Editor
+            key={b.reload ?? 0}
+            wb={wb}
+            group={g}
+            buffer={b}
+            settings={settings}
+            marks={wb.bookmarks}
+            onMenu={(name, x, y, pos) => {
+              wb.selectPane(g)
+              menu(name, x, y, b, g, pos)
+            }}
+          />
+        </>
+      ) : (
+        empty
+      )}
+      {drop &&
+        createPortal(
+          <div
+            className={'drop-hint' + (drop.index !== undefined ? ' insert' : '')}
+            style={drop.rect}
+          />,
+          document.querySelector('.app')!,
+        )}
+    </section>
+  )
+}
+export function EditorArea(props: Props) {
+  const { wb, layout } = props
+  if ('tabs' in layout) return <EditorGroup {...props} layout={layout} key={layout.id} />
+  const horizontal = layout.axis === 'row'
+  return (
+    <div className={'editor-split ' + layout.axis}>
+      <div style={{ flex: layout.ratio }}>
+        <EditorArea {...props} layout={layout.first} />
+      </div>
+      <div
+        role="separator"
+        aria-label="调整编辑区大小"
+        aria-orientation={horizontal ? 'vertical' : 'horizontal'}
+        className="split-handle"
+        onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+        onPointerMove={(e) => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+          const rect = e.currentTarget.parentElement!.getBoundingClientRect()
+          const v = horizontal ? (e.clientX - rect.x) / rect.width : (e.clientY - rect.y) / rect.height
+          layout.ratio = Math.max(0.12, Math.min(0.88, v))
+          wb.notify()
+        }}
+        onDoubleClick={() => {
+          layout.ratio = 0.5
+          wb.notify()
+        }}
+      />
+      <div style={{ flex: 1 - layout.ratio }}>
+        <EditorArea {...props} layout={layout.second} />
+      </div>
+    </div>
+  )
+}

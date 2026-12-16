@@ -1,0 +1,70 @@
+.editor-split,
+.editor-group,
+.editor-split > div {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.editor-group {
+  flex-direction: column;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.editor-group:not(.current) .tab.active:before {
+  background: var(--border);
+}
+.editor-split.column {
+  flex-direction: column;
+}
+.editor-split > .split-handle {
+  position: relative;
+  flex: 0 0 3px;
+  background: var(--border);
+  cursor: col-resize;
+  touch-action: none;
+}
+.split-handle:before {
+  content: '';
+  position: absolute;
+  inset: 0 -2px;
+  z-index: 8;
+}
+.editor-split.column > .split-handle {
+  cursor: row-resize;
+}
+.column > .split-handle:before {
+  inset: -2px 0;
+}
+.editor-split > .split-handle:hover,
+.editor-split > .split-handle:active {
+  background: var(--accent);
+}
+.drop-hint {
+  position: fixed;
+  pointer-events: none;
+  z-index: 50;
+  background: color-mix(in srgb, var(--accent) 17%, transparent);
+  border: 2px solid var(--accent);
+  border-radius: 5px;
+}
+.drop-hint.insert {
+  background: var(--accent);
+  border: 0;
+}
+.tabs {
+  touch-action: none;
+}
+@container (max-width:540px) {
+  .editor-group .crumbs {
+    justify-content: flex-end;
+    flex: 1;
+  }
+  .editor-group .crumbs > span {
+    flex: none;
+  }
+  .editor-group .tab {
+    padding: 0 6px 0 9px;
+    gap: 4px;
+  }
+}

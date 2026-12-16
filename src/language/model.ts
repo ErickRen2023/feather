@@ -1,0 +1,40 @@
+export const fileName = (path: string) => path.split('/').pop()!
+export const parent = (path: string) => path.split('/').slice(0, -1).join('/')
+export const ext = (path: string) => fileName(path).split('.').pop()!.toLowerCase()
+
+const families: Record<string, string> = {}
+for (const [family, suffixes] of Object.entries({
+  js: 'ts tsx js jsx mjs cjs mts cts',
+  cpp: 'c cc cpp cxx h hpp hxx hh',
+  py: 'py pyw pyi',
+  java: 'java',
+  go: 'go',
+  rs: 'rs',
+}))
+  for (const suffix of suffixes.split(' ')) families[suffix] = family
+export const family = (path: string) => families[ext(path)] ?? ext(path)
+
+export type Location = { path: string; from: number; to: number }
+export type SymbolInfo = Location & {
+  name: string
+  kind: string
+  detail?: string
+  scope?: [number, number]
+  owner?: string
+  qualifiers?: string[]
+}
+export type Suggestion = { label: string; type: string; detail?: string; boost?: number }
+export type Issue = { from: number; to: number; message: string; severity: 'error' | 'warning' }
+export type RequestMap = {
+  related: import('./related').RelatedHit[]
+  resolve: SymbolInfo | undefined
+  definition: Location[]
+  references: Location[]
+  complete: Suggestion[]
+  inspect: { symbols: SymbolInfo[]; issues: Issue[] }
+  hover: string
+  symbols: SymbolInfo[]
+}
+export type Action = keyof RequestMap
+export type Request = { id: number; action: Action; path: string; pos: number; query?: string }
+export type Change = { path: string; text: string }

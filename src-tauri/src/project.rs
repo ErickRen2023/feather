@@ -1,0 +1,324 @@
+use serde::Serialize;
+use std::{
+    collections::hash_map::DefaultHasher,
+    fs,
+    hash::{Hash, Hasher},
+    io::{self, Read, Write},
+    path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+use tempfile::NamedTempFile;
+
+const MAX_ENTRIES: usize = 30_000;
+const MAX_FILE: u64 = 5 * 1024 * 1024;
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+const IGNORED: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "target",
+    ".next",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".gradle",
+    ".idea",
+    "dist",
+    "build",
+    ".DS_Store",
+];
+
+#[derive(Clone)]
+pub struct Root {
+    pub id: u64,
+    path: PathBuf,
+    single: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Snapshot {
+    id: u64,
+    bookmark_id: String,
+    name: String,
+    entries: Vec<Entry>,
+    single: bool,
+    branch: Option<String>,
+    truncated: bool,
+}
+
+#[derive(Serialize)]
+pub struct Entry {
+    path: String,
+    folder: bool,
+    size: u64,
+}
+
+fn message(e: io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::AlreadyExists => "文件或文件夹已存在。".into(),
+        io::ErrorKind::PermissionDenied => "没有访问权限。".into(),
+        _ => e.to_string(),
+    }
+}
+
+impl Root {
+    pub fn new(path: PathBuf, single: bool) -> Result<Self, String> {
+        let path = path.canonicalize().map_err(message)?;
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        if single {
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("文件名无效")?;
+            let root = Self {
+                id,
+                path: path.parent().ok_or("路径无效")?.into(),
+                single: Some(name.to_owned()),
+            };
+            root.read(name)?;
+            Ok(root)
+        } else {
+            Ok(Self {
+                id,
+                path,
+                single: None,
+            })
+        }
+    }
+
+    // Only paths under the user-selected root are accepted, including for new files.
+    pub(crate) fn directory(&self) -> Result<&Path, String> {
+        if self.single.is_some() {
+            return Err("请打开 Git 仓库根目录".into());
+        }
+        Ok(&self.path)
+    }
+    pub(crate) fn resolve(&self, relative: &str) -> Result<PathBuf, String> {
+        if relative.is_empty()
+            || relative.contains('\\')
+            || self.single.as_ref().is_some_and(|s| s != relative)
+        {
+            return Err("路径无效".into());
+        }
+        let mut path = self.path.clone();
+        for part in relative.split('/') {
+            let mut parts = Path::new(part).components();
+            if !matches!(parts.next(), Some(Component::Normal(_)))
+                || parts.next().is_some()
+                || part == ".git"
+                || part.contains(':')
+            {
+                return Err("路径无效".into());
+            }
+            path.push(part);
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_symlink() => return Err("不支持符号链接".into()),
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(message(e)),
+                _ => (),
+            }
+        }
+        Ok(path)
+    }
+
+    pub fn list(&self) -> Result<Snapshot, String> {
+        let mut entries = vec![];
+        let mut truncated = false;
+        let mut branch = None;
+        if let Some(file) = &self.single {
+            entries.push(Entry {
+                path: file.clone(),
+                folder: false,
+                size: self.resolve(file)?.metadata().map_err(message)?.len(),
+            });
+        } else {
+            let mut pending = vec![self.path.clone()];
+            while let Some(dir) = pending.pop() {
+                let children = match fs::read_dir(&dir) {
+                    Ok(files) => files,
+                    Err(e) if dir == self.path => return Err(message(e)),
+                    _ => continue,
+                };
+                for child in children.flatten() {
+                    if entries.len() >= MAX_ENTRIES {
+                        truncated = true;
+                        break;
+                    }
+                    let Ok(meta) = child.file_type() else {
+                        continue;
+                    };
+                    if (!meta.is_file() && !meta.is_dir())
+                        || IGNORED.contains(&child.file_name().to_str().unwrap_or(""))
+                    {
+                        continue;
+                    }
+                    let path = child.path();
+                    let Some(relative) =
+                        path.strip_prefix(&self.path).ok().and_then(|p| p.to_str())
+                    else {
+                        continue;
+                    };
+                    entries.push(Entry {
+                        path: relative.replace('\\', "/"),
+                        folder: meta.is_dir(),
+                        size: if meta.is_file() {
+                            child.metadata().map(|m| m.len()).unwrap_or(0)
+                        } else {
+                            0
+                        },
+                    });
+                    if meta.is_dir() {
+                        pending.push(path);
+                    }
+                }
+                if truncated {
+                    break;
+                }
+            }
+            let git = self.path.join(".git");
+            let head = git.join("HEAD");
+            if git.symlink_metadata().is_ok_and(|m| m.is_dir())
+                && head
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() < 4096)
+            {
+                branch = fs::read_to_string(head)
+                    .ok()
+                    .and_then(|s| s.trim().strip_prefix("ref: refs/heads/").map(String::from));
+            }
+        }
+        let mut key = DefaultHasher::new();
+        self.path.hash(&mut key);
+        self.single.hash(&mut key);
+        Ok(Snapshot {
+            id: self.id,
+            bookmark_id: format!("local-{:016x}", key.finish()),
+            name: self.single.clone().unwrap_or_else(|| {
+                self.path
+                    .file_name()
+                    .unwrap_or(self.path.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            }),
+            single: self.single.is_some(),
+            entries,
+            branch,
+            truncated,
+        })
+    }
+
+    pub fn read(&self, relative: &str) -> Result<String, String> {
+        let path = self.resolve(relative)?;
+        if !path.is_file() {
+            return Err("文件不存在".into());
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .map_err(message)?
+            .take(MAX_FILE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(message)?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err("仅支持 5 MB 以内的文件".into());
+        }
+        if bytes.contains(&0) {
+            return Err("无法编辑二进制文件".into());
+        }
+        String::from_utf8(bytes).map_err(|_| "仅支持 UTF-8 文本文件".into())
+    }
+
+    pub fn save(&self, relative: &str, original: Option<&str>, text: &str) -> Result<(), String> {
+        if text.len() as u64 > MAX_FILE {
+            return Err("文件超过 5 MB".into());
+        }
+        let path = self.resolve(relative)?;
+        let mut tmp = NamedTempFile::new_in(path.parent().ok_or("无效路径")?).map_err(message)?;
+        tmp.write_all(text.as_bytes()).map_err(message)?;
+        tmp.as_file().sync_all().map_err(message)?;
+        if let Some(before) = original {
+            if self.read(relative)? != before {
+                return Err("文件已在外部修改，未覆盖。请先复制编辑内容，再重新打开文件。".into());
+            }
+            let permissions = path.metadata().map_err(message)?.permissions();
+            if permissions.readonly() {
+                return Err("文件只读".into());
+            }
+            tmp.as_file()
+                .set_permissions(permissions)
+                .map_err(message)?;
+            tmp.persist(path).map_err(|e| message(e.error))?;
+        } else {
+            tmp.persist_noclobber(path).map_err(|e| message(e.error))?;
+        }
+        Ok(())
+    }
+
+    pub fn mkdir(&self, relative: &str) -> Result<Entry, String> {
+        let path = self.resolve(relative)?;
+        fs::create_dir(path).map_err(message)?;
+        Ok(Entry {
+            path: relative.to_owned(),
+            folder: true,
+            size: 0,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bookmarks_follow_the_canonical_project_not_its_display_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let left = dir.path().join("one/demo");
+        let right = dir.path().join("two/demo");
+        fs::create_dir_all(&left).unwrap();
+        fs::create_dir_all(&right).unwrap();
+        let key = |path| Root::new(path, false).unwrap().list().unwrap().bookmark_id;
+        assert_eq!(key(left.clone()), key(left.join(".")));
+        assert_ne!(key(left), key(right));
+    }
+    #[test]
+    fn create_list_and_save_without_clobbering_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::new(dir.path().into(), false).unwrap();
+        root.mkdir("src").unwrap();
+        let file = "src/你好.py";
+        root.save(file, None, "value = 1\r\n").unwrap();
+        assert!(root.save(file, None, "bad").is_err());
+        let before = root.read(file).unwrap();
+        assert_eq!(before, "value = 1\r\n");
+        root.save(file, Some(&before), "value = 2").unwrap();
+        assert!(root.save(file, Some(&before), "bad").is_err());
+        assert_eq!(root.read(file).unwrap(), "value = 2");
+        assert_eq!(root.list().unwrap().entries.len(), 2);
+    }
+
+    #[test]
+    fn restricts_paths_to_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::new(dir.path().into(), false).unwrap();
+        for path in ["../out", "/tmp/x", "a/../b", "src\\x", ".git/config", ""] {
+            assert!(root.resolve(path).is_err());
+        }
+        root.save("a.ts", None, "").unwrap();
+        let one = Root::new(dir.path().join("a.ts"), true).unwrap();
+        assert!(one.read("a.ts").is_ok());
+        assert!(one.save("b.ts", None, "").is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path(), dir.path().join("link")).unwrap();
+            assert!(root.save("link/x", None, "").is_err());
+        }
+    }
+
+    #[test]
+    fn excludes_binary_files_and_generated_trees() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::new(dir.path().into(), false).unwrap();
+        fs::write(dir.path().join("foo.bin"), [0, 1]).unwrap();
+        root.mkdir("node_modules").unwrap();
+        assert!(root.read("foo.bin").is_err());
+        assert_eq!(root.list().unwrap().entries.len(), 1);
+    }
+}

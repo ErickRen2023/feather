@@ -1,0 +1,212 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod git;
+#[cfg(target_os = "macos")]
+mod menu;
+mod project;
+
+use project::{Entry, Root, Snapshot};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::{DragDropEvent, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
+
+// Only paths supplied by the OS, the file picker or the launch command can become roots.
+struct PendingPath(Mutex<Option<PathBuf>>);
+
+#[derive(Default)]
+struct ActiveProject(Mutex<Option<Root>>);
+
+impl ActiveProject {
+    fn get(&self, id: u64) -> Result<Root, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|p| p.id == id)
+            .cloned()
+            .ok_or_else(|| "项目已切换，请重新打开。".into())
+    }
+}
+
+#[tauri::command]
+async fn choose_project(
+    app: tauri::AppHandle,
+    state: State<'_, ActiveProject>,
+    pending: State<'_, PendingPath>,
+    single: bool,
+    external: bool,
+) -> Result<Option<Snapshot>, String> {
+    let supplied = if external {
+        pending.0.lock().unwrap().take()
+    } else {
+        None
+    };
+    let next = tauri::async_runtime::spawn_blocking(move || {
+        let choice = if external {
+            supplied
+        } else {
+            let mut dialog = app.dialog().file().set_title(if single {
+                "打开文件"
+            } else {
+                "打开项目文件夹"
+            });
+            if let Some(window) = app.get_webview_window("main") {
+                dialog = dialog.set_parent(&window);
+            }
+            let picked = if single {
+                dialog.blocking_pick_file()
+            } else {
+                dialog.blocking_pick_folder()
+            };
+            picked
+                .map(|path| path.into_path().map_err(|e| e.to_string()))
+                .transpose()?
+        };
+        choice
+            .map(|path| {
+                let single = if external { path.is_file() } else { single };
+                let root = Root::new(path, single)?;
+                root.list().map(|snapshot| (root, snapshot))
+            })
+            .transpose()
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if let Some((root, snapshot)) = next {
+        *state.0.lock().unwrap() = Some(root);
+        return Ok(Some(snapshot));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+async fn list_project(state: State<'_, ActiveProject>, id: u64) -> Result<Snapshot, String> {
+    state.get(id)?.list()
+}
+
+#[tauri::command]
+async fn read_file(
+    state: State<'_, ActiveProject>,
+    id: u64,
+    path: String,
+) -> Result<String, String> {
+    state.get(id)?.read(&path)
+}
+
+#[tauri::command]
+async fn write_file(
+    state: State<'_, ActiveProject>,
+    id: u64,
+    path: String,
+    original: Option<String>,
+    text: String,
+) -> Result<(), String> {
+    state.get(id)?.save(&path, original.as_deref(), &text)
+}
+
+#[tauri::command]
+async fn create_folder(
+    state: State<'_, ActiveProject>,
+    id: u64,
+    path: String,
+) -> Result<Entry, String> {
+    state.get(id)?.mkdir(&path)
+}
+
+#[tauri::command]
+async fn export_file(app: tauri::AppHandle, name: String, text: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(target) = app.dialog().file().set_file_name(name).blocking_save_file() else {
+            return Ok(false);
+        };
+        let path = target.into_path().map_err(|e| e.to_string())?;
+        std::fs::write(path, text).map_err(|e| e.to_string())?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn git_action(
+    state: State<'_, ActiveProject>,
+    id: u64,
+    request: git::Request,
+) -> Result<git::Reply, String> {
+    let root = state.get(id)?;
+    tauri::async_runtime::spawn_blocking(move || git::run(&root, request))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// Overlay title bars use native controls. AppKit changes their frames after
+// entering fullscreen, resizing and changing display scale.
+#[tauri::command]
+fn titlebar_metrics(window: tauri::WebviewWindow) -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSWindow, NSWindowButton};
+        let _main = objc2::MainThreadMarker::new()?;
+        let ptr = window.ns_window().ok()?;
+        // SAFETY: Tauri owns the live NSWindow for this synchronous invocation.
+        // The borrow stays on the main thread and never escapes the command.
+        let ns = unsafe { ptr.cast::<NSWindow>().as_ref()? };
+        let close = ns.standardWindowButton(NSWindowButton::CloseButton)?;
+        let zoom = ns.standardWindowButton(NSWindowButton::ZoomButton)?;
+        let r = close.convertRect_toView(close.bounds(), None);
+        let end = zoom.convertRect_toView(zoom.bounds(), None);
+        let center = ns.frame().size.height - r.origin.y - r.size.height / 2.0;
+        let right = end.origin.x + end.size.width;
+
+        Some((center, right))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        None
+    }
+}
+
+fn main() {
+    let initial = std::env::args_os()
+        .skip(1)
+        .find(|arg| !arg.to_string_lossy().starts_with('-'))
+        .map(PathBuf::from);
+    let builder = tauri::Builder::default()
+        .manage(PendingPath(Mutex::new(initial)))
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                if let Some(path) = paths.first() {
+                    *window.state::<PendingPath>().0.lock().unwrap() = Some(path.clone());
+                    let _ = window.app_handle().emit("feather-action", "drop");
+                }
+            }
+        });
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build).on_menu_event(|app, event| {
+        if event.id().as_ref() == "quit" {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.close();
+            }
+        } else {
+            let _ = app.emit("feather-action", event.id().as_ref());
+        }
+    });
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .manage(ActiveProject::default())
+        .invoke_handler(tauri::generate_handler![
+            titlebar_metrics,
+            git_action,
+            choose_project,
+            export_file,
+            list_project,
+            read_file,
+            write_file,
+            create_folder
+        ])
+        .run(tauri::generate_context!())
+        .expect("Feather could not start");
+}

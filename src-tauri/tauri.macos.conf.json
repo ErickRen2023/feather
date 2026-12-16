@@ -1,0 +1,17 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "Feather",
+        "width": 1360,
+        "height": 876,
+        "minWidth": 720,
+        "minHeight": 470,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 17, "y": 24 },
+        "backgroundColor": "#1e2028"
+      }
+    ]
+  }
+}

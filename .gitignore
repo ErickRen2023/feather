@@ -1,0 +1,37 @@
+# Dependencies and local builds. Commit package-lock.json and Cargo.lock.
+node_modules/
+/dist/
+/release/
+/src-tauri/target/
+/src-tauri/gen/
+.vite/
+*.tsbuildinfo
+
+# Tests and diagnostics
+/test-results/
+/playwright-report/
+/blob-report/
+/coverage/
+*.log
+
+# Machine-specific environment and signing material
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.p12
+*.pfx
+*.p8
+*.key
+*.pem
+*.mobileprovision
+*.provisionprofile
+
+# Editor and OS metadata
+.DS_Store
+._*
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo

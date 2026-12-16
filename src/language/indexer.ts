@@ -1,0 +1,301 @@
+import type { SyntaxNode } from '@lezer/common'
+import { family, fileName, type Location, type Suggestion, type SymbolInfo } from './model'
+import { parserFor } from './parsers'
+
+const scopeKinds =
+  /^(Block|Body|ClassBody|InterfaceBody|CompoundStatement|FieldDeclarationList|FunctionDefinition|FunctionItem|MethodDeclaration|FunctionDeclaration|MethodDecl|FuncDecl|MethodDefinition|LambdaExpression|ArrowFunction|StructBody|ObjectType)$/
+const classKinds =
+  /^(ClassDeclaration|ClassDefinition|ClassSpecifier|StructItem|StructSpecifier|ImplItem|TraitItem|EnumDeclaration|RecordDeclaration|InterfaceDeclaration|TypeSpec)$/
+const idKinds =
+  /^(VariableName|VariableDefinition|PropertyName|PropertyDefinition|Identifier|FieldIdentifier|TypeIdentifier|Definition|TypeName|TypeDefinition|FieldName|DefName|BoundIdentifier|ScopeIdentifier)$/
+type Token = { name: string; from: number; to: number; declaration?: boolean }
+export type Indexed = { symbols: SymbolInfo[]; tokens: Token[] }
+const keywords: Record<string, string> = {
+  py: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None not or pass raise return True try while with yield print len range enumerate int float list dict set tuple str zip sum min max sorted isinstance open input',
+  java: 'abstract boolean break case catch char class public private protected static final void int float long double String new return throws extends super implements null if else for while switch this try true false System Override interface import package',
+  rs: 'fn let mut match if else while impl trait enum struct self Self pub super use mod return for in async await Result Option Some None String Vec println',
+  go: 'package import func var const return for range if else go defer struct type interface switch case make map chan nil err string int error append len fmt',
+  cpp: 'int double float bool char void auto nullptr class public private return if else for while const static namespace using std string vector include template typename struct',
+}
+const builtinMembers: Record<string, Record<string, string>> = {
+  py: {
+    list: 'append extend pop clear copy remove reverse sort insert index count',
+    str: 'split strip join lower upper replace startswith endswith format find',
+    dict: 'get items keys values update pop clear',
+    math: 'sqrt floor ceil sin cos pi log exp pow',
+    os: 'path getcwd getenv listdir',
+  },
+  java: {
+    System: 'out err in exit currentTimeMillis nanoTime',
+    out: 'print println printf flush',
+    String:
+      'charAt contains isEmpty length replace split substring toLowerCase toUpperCase trim valueOf equals',
+  },
+  go: { fmt: 'Print Println Printf Errorf Sprintf Scan' },
+  rs: { String: 'new from len push_str', Vec: 'new with_capacity push pop len' },
+  cpp: { std: 'cout cin endl string vector map sort move unique_ptr' },
+}
+
+function symbolKind(lang: string, node: SyntaxNode) {
+  const p = node.parent?.name ?? '',
+    n = node.name
+  if (lang === 'py') {
+    if (n !== 'VariableName') return
+    if (p === 'AssignStatement' && node.prevSibling === null) return 'variable'
+    if (p === 'ParamList') return 'parameter'
+    if (p === 'FunctionDefinition') return 'function'
+    if (p === 'ClassDefinition') return 'class'
+    return
+  }
+  if (lang === 'java' && n !== 'Definition') return
+  if (
+    lang === 'go' &&
+    (!['DefName', 'FieldName'].includes(n) ||
+      p === 'PackageClause' ||
+      p === 'ImportSpec' ||
+      p === 'SelectorExpr')
+  )
+    return
+  if (
+    lang === 'rs' &&
+    !(
+      n === 'BoundIdentifier' ||
+      (n === 'TypeIdentifier' && /^(Struct|Enum|Trait|Type)Item$/.test(p)) ||
+      (n === 'FieldIdentifier' && p === 'FieldDeclaration')
+    )
+  )
+    return
+  if (lang === 'cpp') {
+    if (n === 'TypeIdentifier' && classKinds.test(p)) return 'class'
+    if (n !== 'Identifier' && n !== 'FieldIdentifier') return
+    if (p === 'ScopedIdentifier' && node.parent?.parent?.name === 'FunctionDeclarator') return 'function'
+    if (
+      !/^(FunctionDeclarator|FieldDeclaration|ParameterDeclaration|Declaration|InitDeclarator|PointerDeclarator|ReferenceDeclarator)$/.test(
+        p,
+      )
+    )
+      return
+    if (p === 'InitDeclarator' && node.prevSibling) return
+  }
+  if (lang === 'js' && (!n.endsWith('Definition') || p.startsWith('Import'))) return
+  if (/Method|Function|FuncDecl|Constructor/.test(p)) return 'function'
+  if (/Class|Interface|Struct|TypeSpec|Enum|TypeAlias|Trait/.test(p) || n === 'TypeDefinition')
+    return 'class'
+  if (/Param/.test(p)) return 'parameter'
+  if (/Field|Property/.test(p) || node.parent?.parent?.name === 'FieldDeclaration') return 'property'
+  if (lang === 'js' && node.parent?.getChild('ArrowFunction')) return 'function'
+  return 'variable'
+}
+
+export function indexText(path: string, text: string): Indexed {
+  const lang = family(path)
+  const parser = parserFor(path)
+  const symbols: SymbolInfo[] = [],
+    tokens: Token[] = []
+  if (!parser) {
+    for (const match of text.matchAll(/\b[A-Za-z_]\w*\b/g)) {
+      const from = match.index!
+      tokens.push({ name: match[0], from, to: from + match[0].length })
+      if (tokens.length > 25000) break
+    }
+    return { symbols, tokens }
+  }
+  let importEnd = 0
+  parser.parse(text).iterate({
+    enter(ref) {
+      if (/^(ImportStatement|ImportDeclaration|ImportDecl|UseDeclaration)$/.test(ref.name))
+        importEnd = ref.to
+      if (!idKinds.test(ref.name)) return
+      const { from, to } = ref
+      const name = text.slice(from, to)
+      const node = ref.node
+      const kind = from < importEnd ? undefined : symbolKind(lang, node)
+      tokens.push({ name, from, to, declaration: from < importEnd || !!kind })
+      if (!kind) return
+      let scope: SymbolInfo['scope']
+      const owners: string[] = []
+      if (lang === 'cpp' && node.parent?.name === 'ScopedIdentifier') {
+        owners.push(
+          ...text
+            .slice(node.parent.from, from)
+            .split('::')
+            .map((part) => part.trim())
+            .filter(Boolean),
+        )
+      }
+      for (let n = node.parent?.parent; n; n = n.parent) {
+        if (
+          !scope &&
+          owners.length === 0 &&
+          scopeKinds.test(n.name) &&
+          !(lang === 'cpp' && n.name === 'FunctionDefinition' && kind === 'function')
+        )
+          scope = [n.from, n.to]
+        if (classKinds.test(n.name) || n.name === 'ModItem' || n.name === 'NamespaceDefinition') {
+          const id =
+            n.name === 'ModItem'
+              ? n.getChild('BoundIdentifier')
+              : n.name === 'NamespaceDefinition'
+                ? n.getChild('Identifier')
+                : n.name === 'ImplItem'
+                  ? (n.getChild('GenericType')?.getChild('TypeIdentifier') ??
+                    n.getChildren('TypeIdentifier').at(-1) ??
+                    n.getChild('ScopedTypeIdentifier')?.getChild('TypeIdentifier'))
+                  : (n.getChild('Definition') ??
+                    n.getChild('VariableName') ??
+                    n.getChild('VariableDefinition') ??
+                    n.getChild('TypeIdentifier') ??
+                    n.getChild('TypeDefinition') ??
+                    n.getChild('DefName'))
+          if (id) owners.unshift(text.slice(id.from, id.to))
+        }
+      }
+      const owner = owners.at(-1)
+      const qualifiers = owners.length > 1 ? owners : undefined
+      if (kind === 'parameter') {
+        for (let n = node.parent; n; n = n.parent) {
+          if (/Function|Method|FuncDecl|Constructor/.test(n.name) && n.name !== 'FunctionDeclarator') {
+            scope = [n.from, n.to]
+            break
+          }
+        }
+      }
+      const params =
+        lang === 'java' && kind === 'function' ? node.parent?.getChild('FormalParameters') : undefined
+      const args = params
+        ? text.slice(params.from, params.to)
+        : kind === 'function'
+          ? text.slice(to, to + 120).match(/^\s*(\([^)\n]*\))/)?.[1]
+          : undefined
+      symbols.push({ path, from, to, name, kind, scope, owner, qualifiers, detail: args })
+    },
+  })
+  return { symbols, tokens }
+}
+
+// Resolve common receiver declarations without running a compiler or importing a project.
+function receiverType(source: string, language: string, receiver: string) {
+  if (!/^\w+$/.test(receiver)) return receiver
+  const lines = source.slice(-16000).split('\n').reverse()
+  const assign = new RegExp('\\b' + receiver + '\\s*(?::\\s*(\\w+))?\\s*=\\s*(.+)')
+  const typed = new RegExp('\\b(\\w+)\\s+' + receiver + '\\s*(?:[=,;)]|$)')
+  for (const line of lines) {
+    if (!line.includes(receiver)) continue
+    if (language === 'java' || language === 'cpp') {
+      const name = line.match(typed)?.[1]
+      if (name && !['return', 'new', 'auto', 'var'].includes(name)) return name
+    }
+    const match = assign.exec(line)
+    if (!match) continue
+    const value = match[2]
+    if (match[1]) return match[1]
+    if (language === 'py') {
+      if (value.startsWith('[')) return 'list'
+      if (value.startsWith('{')) return 'dict'
+      if (/^["']/.test(value)) return 'str'
+    }
+    const cls = value.match(/^(?:new\s+)?([A-Z]\w*)\s*[(\{]/)?.[1]
+    if (cls) return cls
+  }
+  return receiver
+}
+
+export class ProjectIndex {
+  files = new Map<string, Indexed>()
+  contents = new Map<string, string>()
+  update(path: string, text: string) {
+    this.contents.set(path, text)
+    this.files.delete(path)
+  }
+  get(path: string) {
+    if (!this.files.has(path)) this.files.set(path, indexText(path, this.contents.get(path) ?? ''))
+    return this.files.get(path)!
+  }
+  *related(path: string) {
+    yield this.get(path)
+    for (const file of this.contents.keys())
+      if (file !== path && family(file) === family(path)) yield this.get(file)
+  }
+  token(path: string, pos: number) {
+    return this.get(path).tokens.find((t) => t.from <= pos && pos <= t.to)
+  }
+  definitions(path: string, pos: number): SymbolInfo[] {
+    const token = this.token(path, pos)
+    if (!token) return []
+    const text = this.contents.get(path) ?? ''
+    const receiver = text
+      .slice(Math.max(0, token.from - 100), token.from)
+      .match(/(\w+)(?:\.|::|->)$/)?.[1]
+    const className = receiver && receiverType(text.slice(0, token.from), family(path), receiver)
+    const result: { symbol: SymbolInfo; score: number }[] = []
+    for (const file of this.related(path))
+      for (const s of file.symbols) {
+        if (s.name !== token.name) continue
+        const local = s.path === path,
+          inScope = local && s.scope && s.scope[0] <= pos && pos <= s.scope[1]
+        if (s.scope && !inScope && !(s.owner && ['function', 'property'].includes(s.kind))) continue
+        let score = local ? 10 : 0
+        if (inScope && s.scope) score += 20 + 1 / (1 + s.scope[1] - s.scope[0])
+        if (local && s.from === token.from) score += 100
+        if (className && s.owner === className) score += 50
+        if (!local && text.includes(fileName(s.path).split('.')[0])) score += 5
+        if (receiver && s.owner) score += 4
+        result.push({ symbol: s, score })
+      }
+    const best = result.sort((a, b) => b.score - a.score)[0]?.score
+    return result.filter((r) => r.score === best).map((r) => r.symbol)
+  }
+  references(path: string, pos: number): Location[] {
+    const token = this.token(path, pos)
+    if (!token) return []
+    const results: Location[] = []
+    const defs = this.definitions(path, pos)
+    const scope = defs.length === 1 && !defs[0].owner ? defs[0].scope : undefined
+    for (const file of this.contents.keys()) {
+      if (scope && file !== path) continue
+      if (family(file) !== family(path)) continue
+      for (const t of this.get(file).tokens)
+        if (t.name === token.name && !t.declaration) {
+          if (scope && (t.from < scope[0] || t.to > scope[1])) continue
+          results.push({ path: file, from: t.from, to: t.to })
+          if (results.length === 500) return results
+        }
+    }
+    return results
+  }
+  complete(path: string, pos: number): Suggestion[] {
+    const lang = family(path),
+      before = this.contents.get(path)?.slice(0, pos) ?? ''
+    const member = before.match(/([\w$]+)(?:\.|::|->)[\w$]*$/)?.[1]
+    const prefix = before.match(/[\w$]+$/)?.[0].toLowerCase() ?? ''
+    const options = new Map<string, Suggestion>()
+    const add = (label: string, type: string, detail?: string, boost = 0) => {
+      if (!options.has(label) && label.toLowerCase().startsWith(prefix))
+        options.set(label, { label, type, detail, boost })
+    }
+    const tag = member && receiverType(before, lang, member)
+    const methods = tag ? builtinMembers[lang]?.[tag] : undefined
+    if (methods) {
+      for (const method of methods.split(' ')) add(method, 'method', tag, 6)
+    } else {
+      for (const file of this.related(path))
+        for (const s of file.symbols) {
+          if (member && !['function', 'property'].includes(s.kind)) continue
+          if (
+            s.scope &&
+            !(member && s.owner) &&
+            (s.path !== path || pos < s.scope[0] || pos > s.scope[1])
+          )
+            continue
+          if (member && tag !== member && s.owner !== tag) continue
+          add(s.name, s.kind, s.detail ?? fileName(s.path), s.path === path ? 5 : 2)
+        }
+      if (!member) keywords[lang]?.split(' ').forEach((name) => add(name, 'keyword'))
+      if (!member || !options.size)
+        for (const token of this.get(path).tokens) {
+          if (pos !== token.to && token.name.length > 1) add(token.name, 'text', undefined, -5)
+        }
+    }
+    return [...options.values()].slice(0, 250)
+  }
+}

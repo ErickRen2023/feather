@@ -1,0 +1,133 @@
+import { prepareParser } from '../src/language/parsers'
+import { beforeAll, describe, it, expect } from 'vitest'
+import { ScriptService } from '../src/language/typescript'
+import { ProjectIndex } from '../src/language/indexer'
+
+beforeAll(async () => {
+  await Promise.all(['py', 'js', 'java', 'go', 'cpp', 'rs'].map(prepareParser))
+})
+
+describe('TypeScript worker service', () => {
+  const text = "import { load } from './api'\nconst data = load()\ndata.city\n"
+  const files = new Map([
+    ['src/main.ts', text],
+    ['src/api.ts', 'export function load() { return {city: "Seattle", temperature: 30} }'],
+  ])
+  const service = new ScriptService(files)
+
+  it('resolves an imported call to the source, not the import line', () => {
+    const hits = service.locations('src/main.ts', text.indexOf('load()'), false)
+    expect(hits).toEqual([{ path: 'src/api.ts', from: 16, to: 20 }])
+    expect(service.locations('src/api.ts', 17, true)).toEqual([
+      { path: 'src/main.ts', from: text.indexOf('load()'), to: text.indexOf('load()') + 4 },
+    ])
+    expect(service.issues('src/main.ts')).toEqual([])
+  })
+  it('keeps both calls on the same line and excludes declarations, re-exports and aliases', () => {
+    const calls = "import { greet as hello } from './index'\nhello(); hello()"
+    const scripts = new ScriptService(
+      new Map([
+        ['api.ts', 'export function greet() {}'],
+        ['index.ts', "export { greet } from './api'"],
+        ['main.ts', calls],
+      ]),
+    )
+    const expected = [calls.indexOf('hello()'), calls.lastIndexOf('hello()')].map((from) => ({
+      path: 'main.ts',
+      from,
+      to: from + 5,
+    }))
+    expect(scripts.locations('api.ts', 17, true)).toEqual(expected)
+    expect(scripts.locations('main.ts', calls.lastIndexOf('hello'), true)).toEqual(expected)
+  })
+  it('returns only calls to the selected method on a typed receiver', () => {
+    const source =
+      'class A { run() {} } class B { run() {} }\nconst a = new A(); a.run(); new B().run(); a.run()'
+    const scripts = new ScriptService(new Map([['main.ts', source]]))
+    expect(scripts.locations('main.ts', source.indexOf('run'), true).map((h) => h.from)).toEqual([
+      source.indexOf('a.run') + 2,
+      source.lastIndexOf('a.run') + 2,
+    ])
+  })
+  it('infers members across files and uses local standard library types', () => {
+    const items = service.complete('src/main.ts', text.indexOf('.city') + 1)
+    expect(items.map((i) => i.label)).toEqual(['city', 'temperature'])
+    service.update('app.js', 'let x = "hello"; x.')
+    expect(service.complete('app.js', 19).some((s) => s.label === 'toUpperCase')).toBe(true)
+  })
+  it('updates unsaved edits and reports syntax errors', () => {
+    service.update('src/api.ts', 'export function load() { return {wind: true} }')
+    expect(service.complete('src/main.ts', text.indexOf('.city') + 1).map((i) => i.label)).toEqual([
+      'wind',
+    ])
+    service.update('src/main.ts', 'const a = ;')
+    expect(service.issues('src/main.ts').length).toBeGreaterThan(0)
+  })
+})
+
+describe('project index', () => {
+  for (const [suffix, source] of [
+    ['py', 'def greet(name):\n    return name\n\ngreet("a")'],
+    ['java', 'class Main { void greet() {} void go() { greet(); } }'],
+    ['go', 'package main\nfunc greet() {}\nfunc main() { greet() }'],
+    ['rs', 'fn greet() {}\nfn main() { greet(); }'],
+    ['cpp', 'void greet() {}\nint main() { greet(); }'],
+  ])
+    it('finds declarations, references and completions in ' + suffix, () => {
+      const index = new ProjectIndex(),
+        file = 'main.' + suffix
+      index.update(file, source)
+      expect(index.definitions(file, source.lastIndexOf('greet') + 2)[0]?.from).toBe(
+        source.indexOf('greet'),
+      )
+      expect(index.references(file, source.indexOf('greet'))).toHaveLength(1)
+      expect(index.complete(file, source.lastIndexOf('greet') + 3)[0]?.label).toBe('greet')
+    })
+  it('finds Python declarations in other modules, respects parameter scope', () => {
+    const index = new ProjectIndex()
+    index.update('one.py', 'from two import double\ndouble(10)')
+    index.update('two.py', 'def double(x):\n    return x + x\n\ndef other(x):\n    return x')
+    expect(index.definitions('one.py', 24)[0].path).toBe('two.py')
+    expect(index.definitions('two.py', 26)[0].from).toBe(11)
+    expect(index.references('two.py', 5)).toEqual([{ path: 'one.py', from: 23, to: 29 }])
+  })
+  for (const [suffix, source] of [
+    ['py', 'class A:\n  def ping(self): pass\n  def run(self):\n    self.ping()\n    self.ping()'],
+    ['java', 'class A { void ping() {} void run() { ping(); ping(); } }'],
+    [
+      'go',
+      'package main\ntype A struct {}\nfunc (a A) ping() {}\nfunc main() { a := A{}; a.ping(); a.ping() }',
+    ],
+    ['rs', 'impl A { fn ping(&self) {} fn run(&self) {self.ping(); self.ping();}}'],
+    ['cpp', 'class A {public: void ping() {} void run() {this->ping(); this->ping();}};'],
+  ])
+    it('offers both method calls, including the current one, in ' + suffix, () => {
+      const index = new ProjectIndex()
+      const file = 'example.' + suffix
+      index.update(file, source)
+      const calls = Array.from(source.matchAll(/ping/g), (m) => m.index).slice(1)
+      for (const pos of [source.indexOf('ping'), source.lastIndexOf('ping')])
+        expect(index.references(file, pos).map((h) => h.from)).toEqual(calls)
+    })
+})
+
+describe('receiver context', () => {
+  it('completes Python list methods and Java standard output', () => {
+    const index = new ProjectIndex()
+    const source = 'items = [1,2,3]\nitems.ap'
+    index.update('demo.py', source)
+    expect(index.complete('demo.py', source.length).map((c) => c.label)).toEqual(['append'])
+    index.update('Demo.java', 'System.out.pr')
+    expect(index.complete('Demo.java', 13).map((c) => c.label)).toContain('println')
+  })
+  it('distinguishes methods of the same name on different classes', () => {
+    const index = new ProjectIndex()
+    index.update('A.java', 'class A { void get() {} void add() {} }')
+    index.update('B.java', 'class B { void get() {} void remove() {} }')
+    const call = 'class App { void run(){ A instance = new A(); instance.get(); } }'
+    index.update('App.java', call)
+    const pos = call.indexOf('get')
+    expect(index.definitions('App.java', pos).map((s) => s.path)).toEqual(['A.java'])
+    expect(index.complete('App.java', pos).map((s) => s.label)).toEqual(['get', 'add'])
+  })
+})
