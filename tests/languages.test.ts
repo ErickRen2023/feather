@@ -157,3 +157,28 @@ describe('Java diagnostics without a local compiler', () => {
     expect(check('class Station { void run() { boolean x = "no"; } }')).toHaveLength(1)
   })
 })
+
+describe('named types in the file structure', () => {
+  it('does not mistake a type argument for a self reference', () => {
+    const index = new ProjectIndex()
+    index.update('Node.java', 'class Holder<T> {} class Node { Holder<Node> value; }')
+    const value = index.get('Node.java').symbols.find((s) => s.name === 'value')
+    expect(value?.typeRef?.name).toBe('Holder')
+  })
+  it.each([
+    ['Node.java', 'class Node { java.util.List<Node> children; }', 'children'],
+    ['Forest.java', 'class Node { Node next; }', 'next'],
+    ['tree.go', 'package demo\ntype Node struct { Children []*Node }', 'Children'],
+    ['tree.rs', 'struct Node { next: Option<Box<Node>> }', 'next'],
+    ['tree.cpp', 'struct Node { Node* next; };', 'next'],
+    ['tree.py', 'class Node:\n    next: Node\n', 'next'],
+  ])('resolves explicit field types in %s', (path, text, name) => {
+    const index = new ProjectIndex()
+    index.update(path, text)
+    const { symbols } = index.get(path)
+    const node = symbols.find((s) => s.name === 'Node' && s.kind === 'class')!
+    const prop = symbols.find((s) => s.name === name)
+    expect(node).toBeDefined()
+    expect(prop?.typeRef).toEqual({ path, from: node.from, to: node.to, name: node.name })
+  })
+})

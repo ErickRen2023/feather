@@ -17,7 +17,14 @@ import {
   Settings2,
   Trash2,
 } from 'lucide-react'
-import { defaultSettings, fontSize, themes, type Settings } from '../editor/settings'
+import {
+  defaultSettings,
+  fontSize,
+  lineHeightRange,
+  lineHeightValue,
+  themes,
+  type Settings,
+} from '../editor/settings'
 import { plugins } from '../language/plugins'
 import { bindings, shortcutLabel, usesWheel } from '../input/keymap'
 import { Modal } from './Dialogs'
@@ -176,6 +183,11 @@ const faces = [
 ]
 function Fonts({ settings: s, change }: Props) {
   const [size, setSize] = useState(String(s.font))
+  const [lineDraft, setLineDraft] = useState<string>()
+  function updateSpacing(value: number) {
+    const lineHeight = lineHeightValue(value)
+    if (lineHeight !== s.lineHeight) change({ lineHeight })
+  }
   const wheelKeys = bindings(s.keymap, 'larger')
     .concat(bindings(s.keymap, 'smaller'))
     .filter(usesWheel)
@@ -189,10 +201,11 @@ function Fonts({ settings: s, change }: Props) {
   function reset() {
     const { font, fontFamily, fontWeight, lineHeight, ligatures, wheelZoom } = defaultSettings
     setSize(String(font))
+    setLineDraft(undefined)
     change({ font, fontFamily, fontWeight, lineHeight, ligatures, wheelZoom, zoomFont: undefined })
   }
   return (
-    <>
+    <div className="font-settings">
       <div className="prefs-row">
         <h3>字体</h3>
         <div className="spacer" />
@@ -288,21 +301,49 @@ function Fonts({ settings: s, change }: Props) {
           ))}
         </select>
       </label>
-      <label className="setting-row">
-        行距
-        <div className="prefs-row">
+      <div className="setting-row">
+        <label htmlFor="font-line-height">
+          行距
+          <small>
+            {lineHeightRange.min}–{lineHeightRange.max} 倍
+          </small>
+        </label>
+        <div className="prefs-row line-height-controls">
           <input
-            aria-label="行距"
+            aria-label="调整行距"
             type="range"
-            min="1.2"
-            max="2.4"
-            step="0.02"
+            {...lineHeightRange}
             value={s.lineHeight}
-            onChange={(e) => change({ lineHeight: Number(e.target.value) })}
+            aria-valuetext={s.lineHeight + ' 倍'}
+            onChange={(e) => {
+              setLineDraft(undefined)
+              updateSpacing(e.target.valueAsNumber)
+            }}
           />
-          <span>{s.lineHeight.toFixed(2)}</span>
+          <input
+            id="font-line-height"
+            aria-label="行距"
+            type="number"
+            inputMode="decimal"
+            {...lineHeightRange}
+            value={lineDraft ?? s.lineHeight.toFixed(2)}
+            onChange={(e) => {
+              const value = e.target.valueAsNumber
+              setLineDraft(e.target.value)
+              if (value >= lineHeightRange.min && value <= lineHeightRange.max) updateSpacing(value)
+            }}
+            onBlur={(e) => {
+              const value = e.target.valueAsNumber
+              if (Number.isFinite(value)) updateSpacing(value)
+              setLineDraft(undefined)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+            }}
+          />
+          <span>倍</span>
         </div>
-      </label>
+      </div>
       <div className="setting-row">
         字体连字
         <Toggle
@@ -312,7 +353,7 @@ function Fonts({ settings: s, change }: Props) {
         />
       </div>
       <Preview />
-    </>
+    </div>
   )
 }
 

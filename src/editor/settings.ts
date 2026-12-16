@@ -56,6 +56,11 @@ export const defaultSettings: Settings = {
   keymap: {},
 }
 export const fontSize = (value: number) => Math.max(8, Math.min(48, Math.round(value)))
+export const lineHeightRange = { min: 1.2, max: 2.4, step: 0.01 }
+export function lineHeightValue(value: number) {
+  if (!Number.isFinite(value)) return defaultSettings.lineHeight
+  return Math.max(lineHeightRange.min, Math.min(lineHeightRange.max, Math.round(value * 100) / 100))
+}
 export function baseTheme(s: Settings) {
   return s.customThemes.find((t) => t.id === s.theme)?.base ?? s.theme
 }
@@ -78,7 +83,12 @@ export function readSettings(): Settings {
     if (!Array.isArray(s.disabledPlugins) || !Array.isArray(s.customThemes) || !s.palettes || !s.keymap)
       return defaultSettings
     const disabledPlugins = plugins.filter((p) => s.disabledPlugins.includes(p.id)).map((p) => p.id)
-    return { ...s, disabledPlugins, keymap: preserveCustomBindings(s.keymap) }
+    return {
+      ...s,
+      lineHeight: lineHeightValue(s.lineHeight),
+      disabledPlugins,
+      keymap: preserveCustomBindings(s.keymap),
+    }
   } catch {
     return defaultSettings
   }

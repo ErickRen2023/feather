@@ -142,6 +142,14 @@
   width: 115px;
   accent-color: var(--primary);
 }
+.font-settings .setting-row {
+  min-height: 45px;
+  padding: 7px 0;
+}
+.line-height-controls input[type='number'] {
+  width: 78px;
+  font-variant-numeric: tabular-nums;
+}
 .font-choice {
   width: min(245px, 55%);
   font-family: var(--code-font);

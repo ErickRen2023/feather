@@ -122,6 +122,23 @@ impl Root {
         Ok(path)
     }
 
+    /// Install missing samples, preserving both earlier local edits and changes made by other tools.
+    pub fn seed_example(&self, files: Vec<(String, Option<String>)>) -> Result<(), String> {
+        for (relative, text) in files {
+            let path = self.resolve(&relative)?;
+            if path.exists() {
+                continue;
+            }
+            if let Some(contents) = text {
+                std::fs::create_dir_all(path.parent().ok_or("无效路径")?).map_err(message)?;
+                self.save(&relative, None, &contents)?;
+            } else {
+                std::fs::create_dir_all(path).map_err(message)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn list(&self) -> Result<Snapshot, String> {
         let mut entries = vec![];
         let mut truncated = false;
@@ -313,6 +330,26 @@ mod tests {
         assert!(root.save(file, Some(&before), "bad").is_err());
         assert_eq!(root.read(file).unwrap(), "value = 2");
         assert_eq!(root.list().unwrap().entries.len(), 2);
+    }
+
+    #[test]
+    fn examples_only_seed_missing_files_under_their_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::new(dir.path().into(), false).unwrap();
+        let file = "src/main.ts";
+        let files = vec![(file.into(), Some("local".into())), ("tools".into(), None)];
+        root.seed_example(files.clone()).unwrap();
+        assert!(dir.path().join("tools").is_dir());
+        assert_eq!(root.read(file).unwrap(), "local");
+        root.save(file, Some("local"), "edited").unwrap();
+        root.seed_example(files).unwrap();
+        assert_eq!(root.read(file).unwrap(), "edited");
+        assert!(root.seed_example(vec![("../out".into(), None)]).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path(), dir.path().join("link")).unwrap();
+            assert!(root.seed_example(vec![("link/out".into(), None)]).is_err());
+        }
     }
 
     #[test]

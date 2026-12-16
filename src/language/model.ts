@@ -23,6 +23,7 @@ export type SymbolInfo = Location & {
   scope?: [number, number]
   /** End of the declaration body, distinct from the name's visibility scope. */
   bodyEnd?: number
+  typeRef?: Location & { name: string }
   owner?: string
   qualifiers?: string[]
 }
@@ -35,6 +36,7 @@ export type RequestMap = {
   references: Location[]
   complete: Suggestion[]
   inspect: { symbols: SymbolInfo[]; issues: Issue[] }
+  outline: SymbolInfo[]
   hover: string
   symbols: SymbolInfo[]
 }

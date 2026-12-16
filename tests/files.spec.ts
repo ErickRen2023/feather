@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildBridge, connectDesktop } from './desktop'
@@ -9,9 +9,8 @@ const button = (p: Page, name: string) => p.getByRole('button', { name, exact: t
 const active = (p: Page) => p.locator('.tab.active')
 let folder: string
 test.beforeAll(buildBridge)
-test.beforeEach(async ({ page }) => {
+test.beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'feather files-'))
-  await connectDesktop(page, folder)
 })
 test.afterEach(async ({ page }) => {
   await page.close()
@@ -25,9 +24,12 @@ test('copies native paths for files, folders and the clicked line', async ({ pag
   writeFileSync(file, 'class Main {\n    int total() { return 42; }\n}\n')
   mkdirSync(join(root, 'notes'))
   writeFileSync(join(root, 'notes', 'today.txt'), 'one')
+  await connectDesktop(p, folder)
   await p.goto('/')
   await expect(active(p)).toContainText('Main.java')
   await p.locator('.cm-line').filter({ hasText: 'total' }).click({ button: 'right' })
+  await expect(button(p, '复制行位置')).toHaveCount(0)
+  await expect(button(p, '复制绝对位置')).toHaveCount(1)
   await button(p, '复制绝对位置').click()
   await expect(p.locator('.toast')).toContainText(file + ':2')
   if (browserName === 'chromium')
@@ -65,6 +67,7 @@ test('Markdown resolves project images and file links without loading remote res
     '# Local\n\n![pixel](./local.png) ![remote](https://invalid.test/pixel.png)\n\n[Open notes](./notes.txt)',
   )
   writeFileSync(join(folder, 'notes.txt'), 'Hello, Markdown')
+  await connectDesktop(p, folder)
   await p.goto('/')
   const preview = p.locator('.markdown-preview')
   await expect(preview.getByRole('img', { name: 'pixel' })).toHaveJSProperty('naturalWidth', 1)
@@ -74,3 +77,43 @@ test('Markdown resolves project images and file links without loading remote res
   await expect(active(p)).toContainText('notes.txt')
   await expect(p.locator('.cm-content')).toHaveText('Hello, Markdown')
 })
+
+test('the desktop sample has a real absolute location and preserves edits on relaunch', async ({
+  page: p,
+  browserName,
+}) => {
+  await connectDesktop(p, folder, true)
+  if (browserName === 'chromium')
+    await p.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const path = join(realpathSync(folder), 'tools', 'analyze.py')
+  await p.addInitScript(() =>
+    localStorage.setItem(
+      'feather.example',
+      JSON.stringify([['tools/analyze.py', 'def sample():\n    return 1234\n']]),
+    ),
+  )
+  await p.goto('/')
+  await expect.poll(() => readFileSyncSafe(path)).toContain('return 1234')
+  await p.getByRole('tab').filter({ hasText: 'analyze.py' }).click()
+  await p.locator('.cm-line').filter({ hasText: '1234' }).click()
+  await p.keyboard.press(mod + '+Alt+Shift+l')
+  await expect(p.locator('.toast')).toContainText(path + ':2')
+  if (browserName === 'chromium')
+    expect(await p.evaluate(() => navigator.clipboard.readText())).toBe(path + ':2')
+  await p.keyboard.press(mod + '+a')
+  await p.keyboard.insertText('edited = 777')
+  await p.keyboard.press(mod + '+s')
+  await expect.poll(() => readFileSyncSafe(path)).toBe('edited = 777')
+  await p.reload()
+  await expect(p.locator('.project-button')).toContainText('feather files-')
+  await p.getByRole('tab').filter({ hasText: 'analyze.py' }).click()
+  await expect(p.locator('.cm-content')).toHaveText('edited = 777')
+})
+
+function readFileSyncSafe(path: string) {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return ''
+  }
+}

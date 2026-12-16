@@ -65,7 +65,7 @@ import { openSearchPanel } from '@codemirror/search'
 import { useShortcuts } from './input/useShortcuts'
 import { commands, hint, type Action, type Keymap } from './input/keymap'
 import { Workbench, dirty, encode, lineInfo, type Buffer, type Panel } from './workspace/workbench'
-import { desktop, mac, chooseStorage, download } from './workspace/storage'
+import { desktop, mac, chooseStorage, download, type OpenSource } from './workspace/storage'
 import { fileName, parent } from './language/model'
 import { FileIcon, Tool } from './components/Icons'
 import { NavigationPopup } from './components/NavigationPopup'
@@ -75,7 +75,19 @@ import { Preferences } from './components/Preferences'
 
 const GitPanel = lazy(() => import('./components/GitPanel'))
 const initialSettings = readSettings()
-const wb = new Workbench(initialSettings.autoSave, initialSettings.disabledPlugins)
+// Resolve the desktop project before making the editable tabs available.
+async function startWorkbench() {
+  const { autoSave, disabledPlugins } = initialSettings
+  try {
+    const project = desktop ? await chooseStorage('startup') : undefined
+    return new Workbench(autoSave, disabledPlugins, project ?? undefined)
+  } catch (error) {
+    const fallback = new Workbench(autoSave, disabledPlugins)
+    fallback.alert(error)
+    return fallback
+  }
+}
+const wb = await startWorkbench()
 wb.trackCaret = initialSettings.trackCaret
 type Popup = 'entry' | 'project' | 'gutter' | 'new' | 'code' | 'tab'
 type Dialog = 'font' | 'git' | 'settings' | 'finder' | 'bookmarkList' | { folder: boolean; path: string }
@@ -335,13 +347,13 @@ export default function App() {
     if (!unsaved.length) proceed()
     else setConfirm({ buffers: unsaved, proceed })
   }, [])
-  function choose(single = false, external = false) {
+  function choose(source: OpenSource = 'project') {
     if (wb.busy) return
     protect(async () => {
       try {
         await wb.git.flush()
         wb.busy = true
-        const project = await chooseStorage(single, external)
+        const project = await chooseStorage(source)
         if (project) {
           await wb.load(project)
           setQuery('')
@@ -404,7 +416,7 @@ export default function App() {
         choose()
         break
       case 'file':
-        choose(true)
+        choose('file')
         break
       case 'new':
         newFile()
@@ -462,7 +474,6 @@ export default function App() {
         void formatDocument(wb)
         break
       case 'copyAbsolute':
-      case 'copyLine':
       case 'copyReference':
         void copyLocation(wb, action, pos)
         break
@@ -511,7 +522,7 @@ export default function App() {
   }
   const nativeAction = useEffectEvent((action: string) => {
     if (dialog || confirm) return
-    if (action === 'drop') choose(false, true)
+    if (action === 'drop') choose(action)
     else if (Object.hasOwn(commands, action)) run(action as Action)
   })
   useEffect(() => {
@@ -543,7 +554,6 @@ export default function App() {
     update()
     const resize = win.onResized(update)
     const actions = listen<string>('feather-action', (e) => nativeAction(e.payload))
-    nativeAction('drop')
     const stop = win.onCloseRequested((e) => {
       if (wb.git.dirty || wb.git.busy) {
         e.preventDefault()
@@ -619,17 +629,11 @@ export default function App() {
     )
   }
   function locationActions(pos?: number) {
-    return (
-      <>
-        {menuItem(<MapPin />, '复制行位置', () => run('copyLine', pos), shortcut('copyLine'))}
-        {menuItem(
-          <MapPin />,
-          '复制绝对位置',
-          () => run('copyAbsolute', pos),
-          shortcut('copyAbsolute'),
-          !wb.project.root || b?.library,
-        )}
-      </>
+    return menuItem(
+      <MapPin />,
+      wb.project.root && !b?.library ? '复制绝对位置' : '复制相对位置',
+      () => run('copyAbsolute', pos),
+      shortcut('copyAbsolute'),
     )
   }
   function pathActions(path: string, library = false) {
@@ -997,7 +1001,7 @@ export default function App() {
             {popup.name === 'project' && (
               <>
                 {menuItem(<FolderOpen />, '打开项目…', () => choose(), shortcut('open'))}
-                {menuItem(<File />, '打开文件…', () => choose(true), shortcut('file'))}
+                {menuItem(<File />, '打开文件…', () => choose('file'), shortcut('file'))}
               </>
             )}
             {(popup.name === 'new' || popup.name === 'entry') && (

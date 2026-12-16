@@ -60,7 +60,6 @@ export function useShortcuts({ wb, keymap: saved, wheelZoom, blocked, run, escap
         result === 'bookmark' ||
         result === 'related' ||
         result === 'copyReference' ||
-        result === 'copyLine' ||
         result === 'copyAbsolute' ||
         result === 'definition' ||
         result === 'references'

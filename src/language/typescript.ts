@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import { type Suggestion, type Location, type Issue, family } from './model'
+import { type Suggestion, type Location, type Issue, type SymbolInfo, family } from './model'
 
 // Bundle the declaration files with the worker. No project text is sent to a server.
 const declarations = import.meta.glob(
@@ -41,6 +41,33 @@ const kindMap: Record<string, string> = {
   module: 'namespace',
   warning: 'text',
 }
+// Follow the element of an array and the non-null branch of an optional
+// type. Do not guess a single target for a union of distinct object types.
+function memberType(node: ts.TypeNode): ts.EntityName | undefined {
+  if (ts.isArrayTypeNode(node)) return memberType(node.elementType)
+  if (
+    ts.isParenthesizedTypeNode(node) ||
+    (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword)
+  )
+    return memberType(node.type)
+  if (ts.isUnionTypeNode(node)) {
+    const types = node.types.filter(
+      (t) =>
+        t.kind !== ts.SyntaxKind.UndefinedKeyword &&
+        !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword),
+    )
+    if (types.length === 1) return memberType(types[0])
+  }
+  if (!ts.isTypeReferenceNode(node)) return
+  if (
+    ts.isIdentifier(node.typeName) &&
+    /^(Array|ReadonlyArray)$/.test(node.typeName.text) &&
+    node.typeArguments?.length === 1
+  )
+    return memberType(node.typeArguments[0])
+  return node.typeName
+}
+
 export class ScriptService {
   private files = new Map<string, { version: number; snapshot: ts.IScriptSnapshot }>()
   private service: ts.LanguageService
@@ -70,6 +97,52 @@ export class ScriptService {
   }
   update(path: string, text: string) {
     if (family(path) === 'js' || family(path) === 'json') this.store(root + path, text)
+  }
+  outline(path: string, symbols: SymbolInfo[]): SymbolInfo[] {
+    const program = this.service.getProgram()
+    const source = program?.getSourceFile(root + path)
+    if (!program || !source) return symbols
+    const checker = program.getTypeChecker()
+    const entries = new Map(symbols.map((symbol) => [symbol.from, symbol]))
+    function visit(node: ts.Node) {
+      if (
+        ts.isVariableDeclaration(node) ||
+        ts.isPropertyDeclaration(node) ||
+        ts.isPropertySignature(node) ||
+        ts.isPropertyAssignment(node) ||
+        ts.isTypeAliasDeclaration(node)
+      ) {
+        const symbol = entries.get(node.name.getStart(source))
+        if (symbol) {
+          // A variable statement can contain several declarations. Each has its own end.
+          const item: SymbolInfo = { ...symbol, bodyEnd: node.end }
+          entries.set(item.from, item)
+          const annotation = ts.isPropertyAssignment(node) ? undefined : node.type
+          const type = annotation && memberType(annotation)
+          if (annotation && type) {
+            let target = checker.getSymbolAtLocation(type)
+            if (target && target.flags & ts.SymbolFlags.Alias) target = checker.getAliasedSymbol(target)
+            const decl = target?.declarations?.find(
+              (d) =>
+                ts.isInterfaceDeclaration(d) || ts.isClassDeclaration(d) || ts.isTypeAliasDeclaration(d),
+            )
+            const file = decl?.getSourceFile()
+            if (decl?.name && file?.fileName.startsWith(root)) {
+              item.detail = ': ' + annotation.getText(source)
+              item.typeRef = {
+                path: file.fileName.slice(root.length),
+                name: decl.name.text,
+                from: decl.name.getStart(file),
+                to: decl.name.end,
+              }
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+    return [...entries.values()]
   }
   private usages(fileName: string, pos: number) {
     const groups = this.service.findReferences(fileName, pos) ?? []

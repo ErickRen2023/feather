@@ -11,12 +11,13 @@ import {
   X,
   LocateFixed,
 } from 'lucide-react'
-import { DirIcon, FileIcon, SymbolIcon, Tool } from './Icons'
+import { DirIcon, FileIcon, Tool } from './Icons'
+import { Outline } from './Outline'
 import { dirty, lineInfo, type Workbench } from '../workspace/workbench'
 import type { Entry } from '../workspace/storage'
 import type { BookmarkDigit } from '../workspace/bookmarks'
 import { hint, type Keymap } from '../input/keymap'
-import { fileName, parent, type Location, type SymbolInfo } from '../language/model'
+import { fileName, parent, type Location } from '../language/model'
 
 type TreeProps = {
   wb: Workbench
@@ -94,71 +95,6 @@ const Tree = memo(function Tree({ wb, entries, active, modified, expanded, openM
     </div>
   )
 })
-
-function OutlineItem({ node, wb }: { node: OutlineNode; wb: Workbench }) {
-  const [collapsed, setCollapsed] = useState(false)
-  const { symbol: s, children } = node
-  return (
-    <div role="treeitem" aria-label={s.name} aria-expanded={children.length ? !collapsed : undefined}>
-      <div className="outline-row">
-        {children.length ? (
-          <button
-            className="outline-toggle"
-            aria-label={(collapsed ? '展开 ' : '折叠 ') + s.name}
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            <ChevronRight size={14} className={collapsed ? '' : 'down'} />
-          </button>
-        ) : (
-          <span className="outline-toggle" />
-        )}
-        <button
-          className="outline"
-          aria-label={s.name}
-          title={s.name + (s.detail ?? '')}
-          onClick={() => void wb.open(s.path, s)}
-        >
-          <SymbolIcon kind={s.kind} />
-          <span className="truncate">
-            {s.name}
-            <small>{s.detail}</small>
-          </span>
-        </button>
-      </div>
-      {!collapsed && children.length > 0 && (
-        <div role="group" className="outline-children">
-          {children.map((child) => (
-            <OutlineItem key={child.symbol.from} node={child} wb={wb} />
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-type OutlineNode = { symbol: SymbolInfo; children: OutlineNode[] }
-function Outline({ wb, symbols }: { wb: Workbench; symbols: SymbolInfo[] }) {
-  const roots = useMemo(() => {
-    const parents: OutlineNode[] = []
-    const items: OutlineNode[] = []
-    // The index emits names in source order. A closed declaration cannot own a later sibling.
-    for (const symbol of symbols) {
-      while (parents.length && parents.at(-1)!.symbol.bodyEnd! <= symbol.from) parents.pop()
-      const item = { symbol, children: [] }
-      const siblings = parents.at(-1)?.children ?? items
-      siblings.push(item)
-      if (symbol.bodyEnd !== undefined) parents.push(item)
-    }
-    return items
-  }, [symbols])
-  return (
-    <div role="tree" aria-label="文件结构" className="outline-tree">
-      {roots.map((node) => (
-        <OutlineItem key={node.symbol.from} node={node} wb={wb} />
-      ))}
-    </div>
-  )
-}
 
 export function ResultRow({
   wb,

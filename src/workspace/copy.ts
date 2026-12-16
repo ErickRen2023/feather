@@ -46,15 +46,13 @@ export async function copyText(wb: Workbench, value: string | Promise<string>) {
 
 export async function copyLocation(
   wb: Workbench,
-  mode: 'copyReference' | 'copySignature' | 'copyAbsolute' | 'copyLine',
+  mode: 'copyReference' | 'copySignature' | 'copyAbsolute',
   point?: number,
 ) {
   const b = wb.active,
     view = wb.editor
   if (!b || !view) return
-  const root = wb.project.root
-  if (mode === 'copyAbsolute' && (!root || b.library))
-    return wb.alert('绝对位置仅适用于桌面端打开的本地文件')
+  const root = !b.library && wb.project.root
   const { doc, selection } = view.state
   const pos = point ?? selection.main.head
   const { from, to } = selection.main
@@ -68,8 +66,7 @@ export async function copyLocation(
   const provider = wb.pluginEnabled(b.path) ? pluginFor(b.path)?.references : undefined
   const location = (provider ?? plainReferences).lineLocation(range)
   const resolve = async () => {
-    if (mode === 'copyLine' || mode === 'copyAbsolute' || !provider || b.text.length > 500000)
-      return location
+    if (mode === 'copyAbsolute' || !provider || b.text.length > 500000) return location
     wb.sync()
     const symbol = await wb.client.ask(
       'resolve',

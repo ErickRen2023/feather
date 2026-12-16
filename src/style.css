@@ -503,8 +503,16 @@ kbd {
   padding: 7px 4px;
   border-radius: 4px;
 }
-.outline small {
-  margin-left: 3px;
+.outline-cycle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--selected);
+  border-radius: 4px;
+  padding: 2px 4px;
 }
 .result-hit {
   flex-direction: column;

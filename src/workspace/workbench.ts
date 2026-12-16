@@ -88,7 +88,7 @@ export class Workbench {
     this.listeners.forEach((cb) => cb())
   }
   git!: GitSession
-  project: Storage = exampleStorage()
+  project: Storage
   client!: LanguageClient
   tabs: Buffer[] = []
   current = pane()
@@ -123,8 +123,10 @@ export class Workbench {
   constructor(
     private autoSave = true,
     private disabledPlugins: string[] = [],
+    project: Storage = exampleStorage(),
   ) {
-    void this.load(this.project)
+    this.project = project
+    void this.load(project).catch((error) => this.alert(error))
   }
 
   alert(msg: unknown) {

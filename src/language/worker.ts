@@ -21,7 +21,7 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
       }
     return matches
   }
-  if (family(path) !== 'js' || action === 'inspect' || action === 'resolve')
+  if (family(path) !== 'js' || action === 'inspect' || action === 'outline' || action === 'resolve')
     await prepareParser(family(path))
   const ts =
     family(path) === 'js'
@@ -58,11 +58,14 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
     }
     case 'complete':
       return ts ? ts.complete(path, pos) : index.complete(path, pos)
-    case 'inspect':
-      return {
-        symbols: index.get(path).symbols.filter((s) => s.kind !== 'parameter'),
-        issues: ts?.issues(path) ?? index.get(path).issues ?? [],
-      }
+    case 'outline':
+    case 'inspect': {
+      const file = index.get(path)
+      const declarations = file.symbols.filter((s) => s.kind !== 'parameter')
+      const symbols = ts ? ts.outline(path, declarations) : declarations
+      if (action === 'outline') return symbols
+      return { symbols, issues: ts?.issues(path) ?? file.issues ?? [] }
+    }
     case 'definition':
     case 'references': {
       if (ts) return ts.locations(path, pos, action === 'references')

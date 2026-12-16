@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use tauri::{DragDropEvent, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
-// Only paths supplied by the OS, the file picker or the launch command can become roots.
+// Store paths supplied by the OS or the launch command until the window is ready.
 struct PendingPath(Mutex<Option<PathBuf>>);
 
 #[derive(Default)]
@@ -80,6 +80,27 @@ async fn choose_project(
         return Ok(Some(snapshot));
     }
     Ok(None)
+}
+
+#[tauri::command]
+async fn open_example(
+    app: tauri::AppHandle,
+    state: State<'_, ActiveProject>,
+    files: Vec<(String, Option<String>)>,
+) -> Result<Snapshot, String> {
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let (root, snapshot) = tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+        let path = Root::new(base, false)?.resolve("nimbus")?;
+        std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        let root = Root::new(path, false)?;
+        root.seed_example(files)?;
+        root.list().map(|snapshot| (root, snapshot))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    *state.0.lock().unwrap() = Some(root);
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -276,6 +297,7 @@ fn main() {
             java_analyze,
             git_action,
             choose_project,
+            open_example,
             export_file,
             list_project,
             read_file,

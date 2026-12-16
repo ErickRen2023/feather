@@ -220,3 +220,114 @@ test('Java formatting ignores stale results and never replaces invalid source', 
   await expect(p.locator('.toast')).toContainText('格式化失败')
   await expect(source(p)).toHaveText('class Fresh { void oops(')
 })
+
+test('line height accepts a decimal multiplier, syncs with the slider and persists', async ({
+  page: p,
+}) => {
+  await button(p, '编辑器设置').click()
+  await button(p, '字体').click()
+  const input = p.getByRole('spinbutton', { name: '行距' })
+  const slider = p.getByRole('slider', { name: '调整行距' })
+  await expect(p.locator('.line-height-controls')).toContainText('倍')
+  await input.fill('1.57')
+  await input.press('Enter')
+  await expect(slider).toHaveValue('1.57')
+  const computed = await p
+    .locator('.code-preview')
+    .first()
+    .evaluate((el) => parseFloat(getComputedStyle(el).lineHeight))
+  expect(computed).toBeCloseTo(14 * 1.57, 2)
+  await slider.press('ArrowRight')
+  await expect(input).toHaveValue('1.58')
+  await input.fill('')
+  await input.blur()
+  await expect(input).toHaveValue('1.58')
+  await input.fill('4')
+  await input.blur()
+  await expect(input).toHaveValue('2.40')
+  await input.fill('')
+  await input.pressSequentially('1.75')
+  await input.press('Enter')
+  await p.reload()
+  await expect(p.locator('.cm-scroller').first()).toHaveCSS('line-height', '24.5px')
+  await button(p, '编辑器设置').click()
+  await button(p, '字体').click()
+  await expect(input).toHaveValue('1.75')
+})
+
+test('Forecast.days owns its inline fields and named arrays expand to the original declaration', async ({
+  page: p,
+}) => {
+  await tree(p, 'src/types.ts').click()
+  await p.keyboard.press(mod + '+7')
+  const forecast = p.getByRole('treeitem', { name: 'Forecast', exact: true })
+  const days = forecast.getByRole('treeitem', { name: 'days', exact: true })
+  await expect(days.getByRole('treeitem')).toHaveCount(4)
+  await expect(days).not.toContainText('updatedAt')
+  await button(p, '折叠 days').click()
+  await expect(days.getByRole('treeitem')).toHaveCount(0)
+  await expect(forecast).toContainText('updatedAt')
+  await button(p, '展开 days').click()
+  await days.getByRole('button', { name: 'date', exact: true }).click()
+  await expect(p.locator('.cm-activeLine')).toContainText('date: string')
+  await button(p, '展开 daily').click()
+  const daily = p.getByRole('treeitem', { name: 'daily', exact: true })
+  await expect(daily).toContainText('daily: WeatherPoint[]')
+  await expect(daily.getByRole('treeitem')).toHaveCount(4)
+  await daily.getByRole('button', { name: 'time', exact: true }).click()
+  await expect(p.locator('.cm-activeLine')).toContainText('time: number')
+})
+
+test('structure marks self and mutual cycles without treating shared types as cycles', async ({
+  page: p,
+}) => {
+  await create(
+    p,
+    'nodes.ts',
+    [
+      'interface Tree { self?: Tree; left: Leaf[]; right: Array<Leaf>; nested: { child: { value: string } } }',
+      'interface Leaf { owner: Tree | null; title: string }',
+      'const config = { user: { name: "sample" } }, sibling = 5',
+    ].join('\n'),
+  )
+  await p.keyboard.press(mod + '+7')
+  const root = p.getByRole('treeitem', { name: 'Tree', exact: true })
+  const self = root.getByRole('treeitem', { name: 'self', exact: true })
+  await expect(self).toContainText('循环引用')
+  await expect(self.locator('.outline-toggle button, button.outline-toggle')).toHaveCount(0)
+  await expect(root.getByRole('treeitem', { name: 'child', exact: true })).toContainText('value')
+  for (const field of ['left', 'right']) {
+    await button(p, '展开 ' + field).click()
+    const member = root.getByRole('treeitem', { name: field, exact: true })
+    await expect(member.getByRole('treeitem', { name: 'owner', exact: true })).toContainText('循环引用')
+    await expect(member.getByRole('treeitem', { name: 'title', exact: true })).not.toContainText(
+      '循环引用',
+    )
+  }
+  await expect(root.locator('.outline-cycle')).toHaveCount(3)
+  const config = p.getByRole('treeitem', { name: 'config', exact: true })
+  await expect(config.getByRole('treeitem', { name: 'user', exact: true })).toContainText('name')
+  await expect(config).not.toContainText('sibling')
+})
+
+test('structure resolves an imported type and marks its return edge across files', async ({
+  page: p,
+}) => {
+  await create(
+    p,
+    'children.ts',
+    "import type { Root } from './parent'\nexport interface Child { parent: Root; code: string }",
+  )
+  await create(
+    p,
+    'parent.ts',
+    "import type { Child as Item } from './children'\nexport interface Root { items: Item[] }",
+  )
+  await p.keyboard.press(mod + '+7')
+  await button(p, '展开 items').click({ timeout: 6000 })
+  const items = p.getByRole('treeitem', { name: 'items', exact: true })
+  await expect(items.getByRole('treeitem', { name: 'parent', exact: true })).toContainText('循环引用')
+  await items.getByRole('button', { name: 'code', exact: true }).click()
+  await expect(p.locator('.tab.active')).toContainText('children.ts')
+  await expect(p.locator('.cm-activeLine')).toContainText('code: string')
+})

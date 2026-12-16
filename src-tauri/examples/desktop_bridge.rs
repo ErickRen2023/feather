@@ -17,6 +17,12 @@ fn handle(input: Value) -> Result<Value, String> {
     let path = input["path"].as_str().unwrap_or_default();
     let output = match input["cmd"].as_str().unwrap_or_default() {
         "list_project" | "choose_project" => json!(root.list()?),
+        "open_example" => {
+            root.seed_example(
+                serde_json::from_value(input["files"].clone()).map_err(|e| e.to_string())?,
+            )?;
+            json!(root.list()?)
+        }
         "java_jdk" => {
             let request =
                 serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?;
