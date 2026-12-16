@@ -131,3 +131,29 @@ describe('receiver context', () => {
     expect(index.complete('App.java', pos).map((s) => s.label)).toEqual(['get', 'add'])
   })
 })
+
+describe('Java diagnostics without a local compiler', () => {
+  const index = new ProjectIndex()
+  const check = (text: string) => {
+    index.update('Station.java', text)
+    return index.get('Station.java').issues!
+  }
+  it('marks the incompatible field initializer from #3 at the UTF-16 offset and clears it after fixing', () => {
+    const bad = 'class Station { /* 上海 🌏 */ String a = 1; }'
+    const from = bad.indexOf('1')
+    expect(check(bad)).toEqual([
+      { from, to: from + 1, message: expect.stringMatching(/int.*String/), severity: 'error' },
+    ])
+    expect(check(bad.replace('1', '"1"'))).toEqual([])
+  })
+  it('reports syntax errors and skips comments, arrays and non-literal expressions', () => {
+    expect(check('class Station { int x = ; }')[0].message).toContain('语法')
+    expect(check('class Station { int x = 1 }').length).toBeGreaterThan(0)
+    expect(
+      check(
+        'class Station { /* String a = 1; */ String[] names = {}; String a = 1 + "A", b = null; int n = 1; }',
+      ),
+    ).toEqual([])
+    expect(check('class Station { void run() { boolean x = "no"; } }')).toHaveLength(1)
+  })
+})

@@ -1,3 +1,4 @@
+import { plugins } from '../language/plugins'
 import { preserveCustomBindings, type Keymap } from '../input/keymap'
 export const themes = [
   { id: 'midnight', name: 'Midnight', colors: ['#1c1e28', '#bf9bff', '#8fc9ff', '#92d2af'] },
@@ -76,7 +77,8 @@ export function readSettings(): Settings {
     const s = { ...defaultSettings, ...JSON.parse(localStorage.getItem('feather.prefs') || '{}') }
     if (!Array.isArray(s.disabledPlugins) || !Array.isArray(s.customThemes) || !s.palettes || !s.keymap)
       return defaultSettings
-    return { ...s, keymap: preserveCustomBindings(s.keymap) }
+    const disabledPlugins = plugins.filter((p) => s.disabledPlugins.includes(p.id)).map((p) => p.id)
+    return { ...s, disabledPlugins, keymap: preserveCustomBindings(s.keymap) }
   } catch {
     return defaultSettings
   }

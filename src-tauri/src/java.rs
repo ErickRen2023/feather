@@ -1,0 +1,385 @@
+//! Lazy, bounded javac process. The native registry supplies the JDK and release.
+use crate::java_settings::{Profile, JAVA};
+use serde::Serialize;
+use std::{
+    fs,
+    io::{self, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{mpsc, Arc, Mutex, Weak},
+    time::Duration,
+};
+use tempfile::TempDir;
+
+#[derive(Debug, Serialize)]
+pub struct Issue {
+    from: u32,
+    to: u32,
+    message: String,
+    severity: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Target {
+    path: String,
+    text: String,
+    from: u32,
+    to: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Report {
+    issues: Vec<Issue>,
+    target: Option<Target>,
+}
+
+// Big-endian, length-prefixed UTF-8. javac and CodeMirror both use UTF-16 offsets.
+fn number(reader: &mut impl Read) -> io::Result<u32> {
+    let mut bytes = [0; 4];
+    reader.read_exact(&mut bytes)?;
+    Ok(u32::from_be_bytes(bytes))
+}
+fn string(reader: &mut impl Read) -> io::Result<String> {
+    let len = number(reader)? as usize;
+    if len > 5 * 1024 * 1024 {
+        return Err(io::Error::other("Java 响应过大"));
+    }
+    let mut bytes = vec![0; len];
+    reader.read_exact(&mut bytes)?;
+    String::from_utf8(bytes).map_err(io::Error::other)
+}
+fn report(reader: &mut impl Read) -> io::Result<Report> {
+    let count = number(reader)?;
+    if count == u32::MAX {
+        return Err(io::Error::other(string(reader)?));
+    }
+    if count > 100 {
+        return Err(io::Error::other("Java 诊断格式错误"));
+    }
+    let mut issues = Vec::new();
+    for _ in 0..count {
+        issues.push(Issue {
+            from: number(reader)?,
+            to: number(reader)?,
+            message: string(reader)?,
+            severity: "error",
+        });
+    }
+    let path = string(reader)?;
+    let target = if path.is_empty() {
+        None
+    } else {
+        Some(Target {
+            path,
+            text: string(reader)?,
+            from: number(reader)?,
+            to: number(reader)?,
+        })
+    };
+    Ok(Report { issues, target })
+}
+
+fn read_releases(reader: &mut impl Read) -> io::Result<Vec<u16>> {
+    let count = number(reader)?;
+    if !(1..=128).contains(&count) {
+        return Err(io::Error::other("无法识别该 JDK 支持的 Java 标准"));
+    }
+    (0..count)
+        .map(|_| u16::try_from(number(reader)?).map_err(io::Error::other))
+        .collect()
+}
+
+struct Process {
+    home: PathBuf,
+    releases: Vec<u16>,
+    child: Child,
+    request: mpsc::Sender<Vec<u8>>,
+    reply: mpsc::Receiver<io::Result<Report>>,
+    _dir: TempDir,
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Process {
+    fn launch(home: &Path, owner: Weak<Mutex<Option<Self>>>) -> io::Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let helper = dir.path().join("FeatherJava.java");
+        fs::write(&helper, include_str!("FeatherJava.java"))?;
+        let mut cmd = Command::new(home.join("bin").join(JAVA));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let mut child = cmd
+            .current_dir(dir.path())
+            .args([
+                "-Xms16m",
+                "-Xmx192m",
+                "-XX:TieredStopAtLevel=1",
+                "-Djava.awt.headless=true",
+                "-Dfile.encoding=UTF-8",
+            ])
+            .arg(&helper)
+            .env_remove("CLASSPATH")
+            .env_remove("JAVA_TOOL_OPTIONS")
+            .env_remove("_JAVA_OPTIONS")
+            .env_remove("JDK_JAVA_OPTIONS")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let (request, rx) = mpsc::channel::<Vec<u8>>();
+        let (tx, reply) = mpsc::channel();
+        let pid = child.id();
+        let (ready, startup) = mpsc::channel();
+        std::thread::spawn(move || {
+            if ready.send(read_releases(&mut output)).is_err() {
+                return;
+            }
+            loop {
+                let data = match rx.recv_timeout(Duration::from_secs(120)) {
+                    Ok(data) => data,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        // Release the JVM after two idle minutes. A request waiting
+                        // for its reply holds this lock, so never block acquiring it.
+                        let Some(owner) = owner.upgrade() else { break };
+                        let Ok(mut slot) = owner.try_lock() else {
+                            continue;
+                        };
+                        if slot.as_ref().is_some_and(|p| p.child.id() == pid) {
+                            *slot = None;
+                        }
+                        break;
+                    }
+                };
+                let result = input.write_all(&data).and_then(|_| report(&mut output));
+                let failed = result.is_err();
+                if tx.send(result).is_err() || failed {
+                    break;
+                }
+            }
+        });
+        let mut process = Self {
+            home: home.to_owned(),
+            releases: Vec::new(),
+            child,
+            request,
+            reply,
+            _dir: dir,
+        };
+        // Own the child before waiting so Drop cleans it up on timeout or malformed output.
+        process.releases = startup
+            .recv_timeout(Duration::from_secs(15))
+            .map_err(io::Error::other)??;
+        Ok(process)
+    }
+}
+
+#[derive(Default)]
+pub struct Service(Arc<Mutex<Option<Process>>>);
+
+impl Service {
+    pub fn analyze(
+        &self,
+        jdk: &Profile,
+        project: Option<&Path>,
+        path: &str,
+        text: &str,
+        pos: Option<u32>,
+    ) -> Result<Report, String> {
+        if !path.to_ascii_lowercase().ends_with(".java")
+            || path.len() > 4096
+            || text.len() > 2_000_000
+            || pos.is_some_and(|n| n > text.len() as u32)
+        {
+            return Err("Java 请求无效".into());
+        }
+        let mut data = Vec::new();
+        data.extend_from_slice(&pos.unwrap_or(u32::MAX).to_be_bytes());
+        data.extend_from_slice(&u32::from(jdk.release.unwrap_or(0)).to_be_bytes());
+        for part in [project.and_then(Path::to_str).unwrap_or(""), path, text] {
+            data.extend_from_slice(&(part.len() as u32).to_be_bytes());
+            data.extend_from_slice(part.as_bytes());
+        }
+        self.with_process(&jdk.home, |process| {
+            if jdk
+                .release
+                .is_some_and(|release| !process.releases.contains(&release))
+            {
+                return Err("当前 JDK 已不支持所选标准，请在「Java 语言设置」中重新选择".into());
+            }
+            process
+                .request
+                .send(data)
+                .map_err(|_| "Java 解析器已退出".to_string())?;
+            process
+                .reply
+                .recv_timeout(Duration::from_secs(15))
+                .map_err(|e| format!("Java 解析器未响应：{e}"))?
+                .map_err(|e| format!("Java 解析失败：{e}"))
+        })
+    }
+
+    pub fn releases(&self, home: &Path) -> Result<Vec<u16>, String> {
+        self.with_process(home, |p| Ok(p.releases.clone()))
+    }
+
+    fn with_process<T>(
+        &self,
+        home: &Path,
+        run: impl FnOnce(&Process) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut slot = self.0.lock().unwrap();
+        if slot.as_ref().is_none_or(|p| p.home != home) {
+            *slot = Some(
+                Process::launch(home, Arc::downgrade(&self.0))
+                    .map_err(|e| format!("无法启动 JDK：{e}"))?,
+            );
+        }
+        let result = run(slot.as_ref().unwrap());
+        if result.is_err() {
+            *slot = None;
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::java_settings::{self, JAVAC};
+
+    fn detect() -> Option<Profile> {
+        java_settings::configured(tempfile::tempdir().unwrap().path()).unwrap()
+    }
+
+    #[test]
+    fn resolves_local_maven_properties_and_gradle_sources_offline() {
+        let Some(jdk) = detect() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(Command::new(jdk.home.join("bin").join(JAVAC))
+            .current_dir(&root)
+            .args(["-proc:none", "-encoding", "UTF-8", "-d", "."])
+            .arg(src.join("src/FeatherJava.java"))
+            .arg(src.join("../tests/JavaProjectTest.java"))
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new(jdk.home.join("bin").join(JAVA))
+            .current_dir(&root)
+            .env("GRADLE_USER_HOME", root.join("gradle"))
+            .arg(format!("-Duser.home={}", root.display()))
+            .args(["-ea", "-cp", ".", "JavaProjectTest"])
+            .status()
+            .unwrap()
+            .success());
+    }
+
+    #[test]
+    fn standards_change_apis_and_syntax_without_breaking_source_lookup() {
+        let Some(mut jdk) = detect() else { return };
+        let service = Service::default();
+        let releases = service.releases(&jdk.home).unwrap();
+        assert!(releases.len() > 1);
+        let code = r#"class Test { String s = "ab".repeat(2); }"#;
+        let check = |jdk: &Profile, code: &str| {
+            service
+                .analyze(
+                    jdk,
+                    None,
+                    "Test.java",
+                    code,
+                    code.find("String").map(|i| i as u32),
+                )
+                .unwrap()
+        };
+        assert!(check(&jdk, code).issues.is_empty());
+        if releases.contains(&8) {
+            jdk.release = Some(8);
+            let result = check(&jdk, code);
+            assert_eq!(result.issues.len(), 1);
+            assert!(result.issues[0].message.contains("repeat"));
+            assert!(result
+                .target
+                .unwrap()
+                .path
+                .ends_with("java.base/java/lang/String.java"));
+        }
+        if releases.contains(&11) && releases.contains(&17) {
+            let record = "record Test(int number) {}";
+            jdk.release = Some(11);
+            assert!(!check(&jdk, record).issues.is_empty());
+            jdk.release = Some(17);
+            assert!(check(&jdk, record).issues.is_empty());
+        }
+        jdk.release = None;
+        assert!(check(&jdk, code).issues.is_empty());
+    }
+
+    #[test]
+    fn javac_checks_live_utf16_ranges_and_resolves_the_real_library() {
+        let Some(jdk) = detect() else {
+            eprintln!("No JDK 11+ installed");
+            return;
+        };
+        let service = Service::default();
+        let good = include_str!("../../examples/nimbus/tools/Station.java");
+        let bad = good.trim_end().strip_suffix('}').unwrap().to_string()
+            + "    /* 🌏 */ String a = 1;\n}\n";
+        let scan = |text: &str, pos: Option<usize>| {
+            service
+                .analyze(
+                    &jdk,
+                    None,
+                    "tools/Station.java",
+                    text,
+                    pos.map(|n| text[..n].encode_utf16().count() as u32),
+                )
+                .unwrap()
+        };
+        let result = scan(&bad, bad.rfind("String"));
+        assert_eq!(result.issues.len(), 1);
+        let offset = bad[..bad.rfind('1').unwrap()].encode_utf16().count() as u32;
+        assert_eq!(
+            (result.issues[0].from, result.issues[0].to),
+            (offset, offset + 1)
+        );
+        let string = result.target.unwrap();
+        assert!(string.path.ends_with("java.base/java/lang/String.java"));
+        let chars: Vec<_> = string.text.encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16(&chars[string.from as usize..string.to as usize]).unwrap(),
+            "String"
+        );
+        if jdk.home.join("lib/src.zip").is_file() || jdk.home.join("src.zip").is_file() {
+            assert!(string.path.starts_with("jdk:/"));
+            assert!(string.text.contains("class String"));
+        }
+        let fixed = scan(good, good.find("println"));
+        assert!(fixed.issues.is_empty());
+        assert!(fixed
+            .target
+            .unwrap()
+            .path
+            .ends_with("/java/io/PrintStream.java"));
+        assert!(scan(good, good.rfind("describe")).target.is_none());
+        assert!(!scan("class Station { String broken = ; }", None)
+            .issues
+            .is_empty());
+        assert!(!scan("class Station { String bad(){return 1;} }", None)
+            .issues
+            .is_empty());
+    }
+}

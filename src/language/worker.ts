@@ -46,7 +46,7 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
     case 'inspect':
       return {
         symbols: index.get(path).symbols.filter((s) => s.kind !== 'parameter'),
-        issues: ts?.issues(path) ?? [],
+        issues: ts?.issues(path) ?? index.get(path).issues ?? [],
       }
     case 'definition':
     case 'references': {

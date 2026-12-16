@@ -1,5 +1,6 @@
 import type { SyntaxNode } from '@lezer/common'
-import { family, fileName, type Location, type Suggestion, type SymbolInfo } from './model'
+import { javaIssue } from './javaIssues'
+import { family, fileName, type Issue, type Location, type Suggestion, type SymbolInfo } from './model'
 import { parserFor } from './parsers'
 
 const scopeKinds =
@@ -9,7 +10,7 @@ const classKinds =
 const idKinds =
   /^(VariableName|VariableDefinition|PropertyName|PropertyDefinition|Identifier|FieldIdentifier|TypeIdentifier|Definition|TypeName|TypeDefinition|FieldName|DefName|BoundIdentifier|ScopeIdentifier)$/
 type Token = { name: string; from: number; to: number; declaration?: boolean }
-export type Indexed = { symbols: SymbolInfo[]; tokens: Token[] }
+export type Indexed = { symbols: SymbolInfo[]; tokens: Token[]; issues?: Issue[] }
 const keywords: Record<string, string> = {
   py: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None not or pass raise return True try while with yield print len range enumerate int float list dict set tuple str zip sum min max sorted isinstance open input',
   java: 'abstract boolean break case catch char class public private protected static final void int float long double String new return throws extends super implements null if else for while switch this try true false System Override interface import package',
@@ -100,9 +101,14 @@ export function indexText(path: string, text: string): Indexed {
     }
     return { symbols, tokens }
   }
+  const issues: Issue[] = []
   let importEnd = 0
   parser.parse(text).iterate({
     enter(ref) {
+      if (lang === 'java' && issues.length < 100) {
+        const issue = javaIssue(ref, text)
+        if (issue) issues.push(issue)
+      }
       if (/^(ImportStatement|ImportDeclaration|ImportDecl|UseDeclaration)$/.test(ref.name))
         importEnd = ref.to
       if (!idKinds.test(ref.name)) return
@@ -170,7 +176,7 @@ export function indexText(path: string, text: string): Indexed {
       symbols.push({ path, from, to, name, kind, scope, owner, qualifiers, detail: args })
     },
   })
-  return { symbols, tokens }
+  return { symbols, tokens, issues }
 }
 
 // Resolve common receiver declarations without running a compiler or importing a project.

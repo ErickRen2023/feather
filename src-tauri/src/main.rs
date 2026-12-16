@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod git;
+mod java;
+mod java_settings;
 #[cfg(target_os = "macos")]
 mod menu;
 mod project;
@@ -129,6 +131,64 @@ async fn export_file(app: tauri::AppHandle, name: String, text: String) -> Resul
 }
 
 #[tauri::command]
+async fn java_jdk(
+    app: tauri::AppHandle,
+    request: java_settings::Request,
+) -> Result<java_settings::Settings, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let selected = if matches!(request, java_settings::Request::Add) {
+            let mut picker = app.dialog().file().set_title("选择 JDK 主目录");
+            if let Some(window) = app.get_webview_window("main") {
+                picker = picker.set_parent(&window);
+            }
+            picker
+                .blocking_pick_folder()
+                .map(|folder| folder.into_path())
+                .transpose()
+                .map_err(|e| e.to_string())?
+        } else {
+            None
+        };
+        // A dialog may be closed and reopened while a compiler is starting.
+        static SETTINGS: Mutex<()> = Mutex::new(());
+        let _guard = SETTINGS.lock().unwrap();
+        java_settings::configure(&dir, request, selected.as_deref(), |home| {
+            app.state::<java::Service>().releases(home)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn java_analyze(
+    app: tauri::AppHandle,
+    state: State<'_, ActiveProject>,
+    id: Option<u64>,
+    path: String,
+    text: String,
+    pos: Option<u32>,
+) -> Result<Option<java::Report>, String> {
+    let config = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let project = id.map(|id| state.get(id)).transpose()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(jdk) = java_settings::configured(&config)? else {
+            return Ok(None);
+        };
+        if let Some(root) = &project {
+            root.resolve(&path)?;
+        }
+        let folder = project.as_ref().and_then(|p| p.directory().ok());
+        app.state::<java::Service>()
+            .analyze(&jdk, folder, &path, &text, pos)
+            .map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn git_action(
     state: State<'_, ActiveProject>,
     id: u64,
@@ -197,8 +257,11 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(ActiveProject::default())
+        .manage(java::Service::default())
         .invoke_handler(tauri::generate_handler![
             titlebar_metrics,
+            java_jdk,
+            java_analyze,
             git_action,
             choose_project,
             export_file,

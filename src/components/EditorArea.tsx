@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
 import { useRef, useLayoutEffect, useState, type PointerEvent, type ReactNode } from 'react'
-import { X, Check, CircleAlert, ChevronRight } from 'lucide-react'
+import { X, Check, CircleAlert, ChevronRight, LockKeyhole } from 'lucide-react'
 import { Editor } from '../editor/Editor'
 import type { Settings } from '../editor/settings'
 import { fileName, parent } from '../language/model'
@@ -163,28 +163,34 @@ function EditorGroup({ wb, settings, layout: g, empty, close, menu }: Props & { 
         <>
           <div className="breadcrumb">
             <div className="crumbs">
-              {!wb.project.single && (
-                <>
-                  <button
-                    onClick={() => {
-                      wb.panel = 'project'
-                      wb.reveal(b.path)
-                      wb.notify()
-                    }}
-                  >
-                    {wb.project.name}
-                  </button>
-                  {parent(b.path)
-                    .split('/')
-                    .filter(Boolean)
-                    .map((part, i) => (
-                      <span key={i}>
-                        <ChevronRight size={13} />
-                        {part}
-                      </span>
-                    ))}
-                  <ChevronRight size={13} />
-                </>
+              {b.library ? (
+                <span title={b.path}>
+                  <LockKeyhole size={13} /> {parent(b.path)} <ChevronRight size={13} />
+                </span>
+              ) : (
+                !wb.project.single && (
+                  <>
+                    <button
+                      onClick={() => {
+                        wb.panel = 'project'
+                        wb.reveal(b.path)
+                        wb.notify()
+                      }}
+                    >
+                      {wb.project.name}
+                    </button>
+                    {parent(b.path)
+                      .split('/')
+                      .filter(Boolean)
+                      .map((part, i) => (
+                        <span key={i}>
+                          <ChevronRight size={13} />
+                          {part}
+                        </span>
+                      ))}
+                    <ChevronRight size={13} />
+                  </>
+                )
               )}
               <span>
                 <FileIcon path={b.path} />
@@ -192,7 +198,7 @@ function EditorGroup({ wb, settings, layout: g, empty, close, menu }: Props & { 
               </span>
             </div>
             <div className="spacer" />
-            {active && (
+            {active && !b.library && (
               <button
                 className={'check-code ' + (wb.issues.length ? 'warning' : '')}
                 title={wb.issues.length ? '查看当前文件问题' : '当前文件没有已知问题'}

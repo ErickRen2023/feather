@@ -1,14 +1,10 @@
 import { test, expect, type Page } from '@playwright/test'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
-import { tmpdir, homedir } from 'node:os'
-import { resolve, join, delimiter } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { buildBridge, connectDesktop } from './desktop'
 
-const root = resolve('src-tauri')
-const bridge = join(
-  root,
-  'target/debug/examples/git_bridge' + (process.platform === 'win32' ? '.exe' : ''),
-)
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
 const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
 const gitPanel = async (p: Page) => {
@@ -32,54 +28,10 @@ function init() {
   git('config', 'commit.gpgSign', 'false')
   git('config', 'core.hooksPath', join(dir, '.git/no-hooks'))
 }
-test.beforeAll(() => {
-  test.setTimeout(240000)
-  const caches = join(homedir(), 'Library/Caches/feather-tools')
-  const env = { ...process.env }
-  if (spawnSync('cargo', ['--version']).error && existsSync(join(caches, 'cargo/bin/cargo'))) {
-    env.CARGO_HOME = join(caches, 'cargo')
-    env.RUSTUP_HOME = join(caches, 'rustup')
-    env.PATH = join(caches, 'cargo/bin') + delimiter + env.PATH
-  }
-  execFileSync('cargo', ['build', '--quiet', '--example', 'git_bridge'], {
-    cwd: root,
-    env,
-    timeout: 240000,
-  })
-})
+test.beforeAll(buildBridge)
 test.beforeEach(async ({ page: p }) => {
   dir = mkdtempSync(join(tmpdir(), 'feather-git-'))
-  p.on('pageerror', (error) => {
-    throw error
-  })
-  // Replace only desktop transport and windowing. All project I/O and Git requests
-  // run through the Rust implementation against an isolated on-disk repository.
-  await p.exposeFunction('requestFromDesktop', (cmd: string, args: unknown) => {
-    if (cmd.startsWith('plugin:')) return cmd.endsWith('is_fullscreen') ? false : 1
-    const result = JSON.parse(
-      execFileSync(bridge, [dir], {
-        encoding: 'utf8',
-        input: JSON.stringify({ cmd, ...(args as object) }),
-        maxBuffer: 25600000,
-      }),
-    )
-    if (result.error) throw Error(result.error)
-    return result.data
-  })
-  await p.addInitScript(() => {
-    const w = window as unknown as {
-      requestFromDesktop: Function
-      isTauri: boolean
-      __TAURI_INTERNALS__: unknown
-    }
-    w.isTauri = true
-    w.__TAURI_INTERNALS__ = {
-      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-      invoke: w.requestFromDesktop,
-      transformCallback: () => 1,
-      unregisterCallback: () => {},
-    }
-  })
+  await connectDesktop(p, dir)
 })
 test.afterEach(async ({ page: p }) => {
   await p.close()

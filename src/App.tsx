@@ -187,7 +187,13 @@ function Status({ settings, configure }: { settings: Settings; configure: () => 
       ) : null}
       {b && (
         <span className="save-status" title={b.saveError}>
-          {wb.isSaving(b) ? (
+          {b.library ? (
+            b.path.startsWith('api:/') ? (
+              '只读 · 类声明'
+            ) : (
+              '只读 · 库源码'
+            )
+          ) : wb.isSaving(b) ? (
             '保存中…'
           ) : b.saveError ? (
             <button className="error" onClick={() => void wb.save(b)}>
@@ -558,7 +564,8 @@ export default function App() {
     run,
     blocked: !!(confirm || dialog || popup || wb.candidates),
     escape() {
-      if (document.querySelector('.binding-editor')) return false
+      if (document.querySelector('.binding-editor, .prefs [role="combobox"][aria-expanded="true"]'))
+        return false
       const choosing = !!wb.candidates
       wb.dismissCandidates()
       if (choosing) {
@@ -996,7 +1003,14 @@ export default function App() {
           />
         </Suspense>
       )}
-      {dialog === 'settings' && <Preferences settings={settings} change={change} close={dismiss} />}
+      {dialog === 'settings' && (
+        <Preferences
+          settings={settings}
+          change={change}
+          close={dismiss}
+          onJdkChange={() => wb.jdkChanged()}
+        />
+      )}
       {dialog === 'finder' && <Finder wb={wb} close={dismiss} />}
       {dialog === 'bookmarkList' && <BookmarkPicker wb={wb} keymap={settings.keymap} close={dismiss} />}
       {dialog && typeof dialog === 'object' && <NewItem wb={wb} close={dismiss} {...dialog} />}

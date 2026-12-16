@@ -2,9 +2,13 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import {
   Blocks,
   CaseSensitive,
+  ChevronDown,
+  ChevronRight,
+  Coffee,
   Check,
   Copy,
   Keyboard,
+  Languages,
   Minus,
   Palette,
   Plus,
@@ -19,15 +23,19 @@ import { bindings, shortcutLabel, usesWheel } from '../input/keymap'
 import { Modal } from './Dialogs'
 import { Tool } from './Icons'
 import { KeymapPanel } from './KeymapPanel'
+import { JdkSettings } from './JdkSettings'
 
 type Props = { settings: Settings; change: (patch: Partial<Settings>) => void }
-const pages = [
-  ['常规', Settings2],
-  ['字体', CaseSensitive],
-  ['配色方案', Palette],
-  ['语言插件', Blocks],
-  ['快捷键', Keyboard],
-] as const
+const pages = {
+  general: ['常规', Settings2],
+  font: ['字体', CaseSensitive],
+  colors: ['配色方案', Palette],
+  plugins: ['语言插件', Blocks],
+  java: ['Java 语言设置', Coffee],
+  keymap: ['快捷键', Keyboard],
+} as const
+type Page = keyof typeof pages
+const enableJavaHint = '请先在「语言插件」中启用 Java'
 
 function Toggle({ checked, label, toggle }: { checked: boolean; label: string; toggle: () => void }) {
   return (
@@ -529,14 +537,18 @@ function Colors({ settings: s, change }: Props) {
 }
 
 const engineLabels = { typescript: 'TypeScript 语言服务', index: '语法树与符号索引', syntax: '语法高亮' }
-function Plugins({ settings: s, change }: Props) {
+function Plugins({ settings: s, change, openJava }: Props & { openJava: () => void }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('全部')
   const disabled = s.disabledPlugins
   const list = plugins.filter(
     (plugin) =>
       (filter === '全部' || disabled.includes(plugin.id) === (filter === '已停用')) &&
-      [plugin.id, ...plugin.extensions.map((ext) => '.' + ext)]
+      [
+        plugin.id,
+        plugin.id === 'Java' ? 'JDK Java 解析器 Java 语言设置' : '',
+        ...plugin.extensions.map((ext) => '.' + ext),
+      ]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -578,7 +590,7 @@ function Plugins({ settings: s, change }: Props) {
         {list.map(({ id, extensions, engine }) => {
           const off = disabled.includes(id)
           return (
-            <div className={'setting-row plugin-row' + (off ? ' disabled' : '')} key={id}>
+            <div key={id} className={'setting-row plugin-row' + (off ? ' disabled' : '')}>
               <span className="plugin-symbol">
                 {id.length <= 3
                   ? id
@@ -589,9 +601,20 @@ function Plugins({ settings: s, change }: Props) {
               <div className="truncate">
                 {id}
                 <small className="truncate">
-                  {engineLabels[engine]}　{extensions.map((ext) => '.' + ext).join('  ')}
+                  {id === 'Java' ? 'Java 解析器' : engineLabels[engine]}
+                  {extensions.length > 0 && ' · ' + extensions.map((ext) => '.' + ext).join('  ')}
                 </small>
               </div>
+              {id === 'Java' && (
+                <button
+                  className="prefs-link"
+                  disabled={off}
+                  title={off ? enableJavaHint : undefined}
+                  onClick={openJava}
+                >
+                  前往 Java 语言设置 <ChevronRight size={14} />
+                </button>
+              )}
               <Toggle
                 label={id}
                 checked={!off}
@@ -609,32 +632,78 @@ function Plugins({ settings: s, change }: Props) {
     </>
   )
 }
-export function Preferences({ settings: s, change, close }: Props & { close: () => void }) {
-  const [page, select] = useState(0)
+export function Preferences({
+  settings: s,
+  change,
+  close,
+  onJdkChange,
+}: Props & { close: () => void; onJdkChange: () => void }) {
+  const [selected, select] = useState<Page>('general')
+  const [expanded, setExpanded] = useState(true)
+  const javaDisabled = s.disabledPlugins.includes('Java')
+  const page = selected === 'java' && javaDisabled ? 'plugins' : selected
+  const languagePage = page === 'plugins' || page === 'java'
   const props = { settings: s, change }
+  function navItem(id: Page) {
+    const [label, Icon] = pages[id]
+    const disabled = id === 'java' && javaDisabled
+    return (
+      <button
+        className={page === id ? 'selected' : ''}
+        aria-pressed={page === id}
+        disabled={disabled}
+        title={disabled ? enableJavaHint : undefined}
+        onClick={() => select(id)}
+      >
+        <Icon size={16} />
+        {label}
+      </button>
+    )
+  }
   return (
     <Modal title="编辑器设置" close={close} variant="prefs">
       <div className="prefs-layout">
         <nav aria-label="设置分类">
-          {pages.map(([label, Icon], i) => (
-            <button
-              key={label}
-              className={page === i ? 'selected' : ''}
-              aria-pressed={page === i}
-              onClick={() => select(i)}
-            >
-              <Icon size={16} />
-              {label}
-            </button>
-          ))}
+          {navItem('general')}
+          {navItem('font')}
+          {navItem('colors')}
+          <button
+            id="language-support"
+            className={'language-group' + (languagePage && !expanded ? ' selected' : '')}
+            aria-expanded={expanded}
+            aria-controls="language-pages"
+            onClick={() => setExpanded(!expanded)}
+          >
+            <Languages size={16} />
+            语言支持
+            <ChevronDown size={14} />
+          </button>
+          <div id="language-pages" role="group" aria-labelledby="language-support" hidden={!expanded}>
+            {navItem('plugins')}
+            {navItem('java')}
+          </div>
+          {navItem('keymap')}
         </nav>
-        <div key={page} className={'settings-pane scroll' + (page >= 3 ? ' list-pane' : '')}>
-          {page === 0 && <General {...props} />}
-          {page === 1 && <Fonts {...props} />}
-          {page === 2 && <Colors {...props} />}
-          {page === 3 && <Plugins {...props} />}
-          {page === 4 && <KeymapPanel map={s.keymap} change={(keymap) => change({ keymap })} />}
-        </div>
+        {languagePage && (
+          <div className="settings-pane scroll list-pane" hidden={page !== 'plugins'}>
+            <Plugins
+              {...props}
+              openJava={() => {
+                setExpanded(true)
+                select('java')
+              }}
+            />
+          </div>
+        )}
+        {page !== 'plugins' && (
+          <div key={page} className={'settings-pane scroll' + (page === 'keymap' ? ' list-pane' : '')}>
+            {page === 'general' && <General {...props} />}
+            {page === 'font' && <Fonts {...props} />}
+            {page === 'colors' && <Colors {...props} />}
+            {page === 'java' && <JdkSettings changed={onJdkChange} />}
+            {page === 'keymap' && <KeymapPanel map={s.keymap} change={(keymap) => change({ keymap })} />}
+          </div>
+        )}
       </div>
     </Modal>
   )
