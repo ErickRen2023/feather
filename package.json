@@ -1,6 +1,6 @@
 {
   "name": "feather-ide",
-  "version": "0.1.0",
+  "version": "0.0.1-beta",
   "description": "Lightweight multilingual desktop IDE",
   "private": true,
   "type": "module",
