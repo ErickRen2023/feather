@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 45
     env:
       RUSTUP_TOOLCHAIN: stable
+      RETENTION_DAYS: '14'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,11 +60,11 @@ jobs:
           path: ${{ steps.package.outputs.zip }}
           archive: false
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ env.RETENTION_DAYS }}
 
       - name: Add download link to build summary
         env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DOWNLOAD_URL: ${{ steps.upload.outputs.artifact-url }}
-        run: |
-          echo "### [下载 Feather macOS 测试版 ZIP]($DOWNLOAD_URL)" >> "$GITHUB_STEP_SUMMARY"
-          echo "macOS 13+ · Apple 芯片和 Intel · 登录 GitHub 后下载 · 保留 14 天" >> "$GITHUB_STEP_SUMMARY"
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: node .github/scripts/macos-preview.cjs >> "$GITHUB_STEP_SUMMARY"
