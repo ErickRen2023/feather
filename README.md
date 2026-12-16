@@ -153,6 +153,8 @@ npm run desktop
 
 打开 [Pull requests](https://github.com/ErickRen2023/feather/pulls) 中要试用的 PR，在 Conversation 页找到「Feather · macOS 测试版」评论。确认评论中的提交号与 PR 最新提交一致，再点击 ZIP 下载链接。找不到评论时，也可以从 [macOS 构建记录](https://github.com/ErickRen2023/feather/actions/workflows/pr-macos.yml) 打开对应 PR 的成功构建，在 Summary 页下载。
 
+如需校验下载的文件，在 macOS 终端输入 `shasum -a 256`，加一个空格，将 ZIP 拖入终端后按回车。输出的第一列应与 PR 评论中的 SHA-256 一致。
+
 仓库的默认分支包含两个工作流和 `.github/scripts` 后，启用 GitHub Actions 即可使用。需要允许工作流使用 macOS 运行器、所列 Actions 和写入 PR 评论的权限。使用仓库自带的 `GITHUB_TOKEN`，无需配置个人令牌或 Apple 签名证书。
 
 - [构建工作流](.github/workflows/pr-macos.yml)在 PR 打开、重新打开和源分支推送新提交时运行，草稿 PR 也会构建。它检出 PR 源提交，运行单元测试，用 Tauri 构建兼容 Apple 芯片和 Intel 的通用应用。同一个 PR 连续推送时会取消过时的任务。修改标题、描述和评论不会触发编译。存在合并冲突时 GitHub 会暂停 `pull_request` 构建，外部贡献者的首次运行可能需要维护者批准。详见 [GitHub 的 PR 事件说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)。
