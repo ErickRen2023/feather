@@ -11,6 +11,7 @@
     "tauri": "node scripts/desktop.mjs",
     "desktop": "node scripts/desktop.mjs dev",
     "package": "node scripts/desktop.mjs build",
+    "package:macos": "bash scripts/package-macos.sh",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },

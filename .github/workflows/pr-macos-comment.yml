@@ -1,0 +1,34 @@
+name: PR macOS download link
+
+on:
+  workflow_run:
+    workflows: [PR macOS build]
+    types: [in_progress, completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: macos-comment-${{ github.event.workflow_run.display_title }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # workflow_run uses the default branch SHA. Never check out the PR or open its ZIP here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const publish = require('./.github/scripts/pr-comment.cjs')
+            await publish({ github, context, core })
