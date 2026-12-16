@@ -15,7 +15,7 @@
 }
 .prefs-layout {
   display: grid;
-  grid-template-columns: 158px minmax(0, 1fr);
+  grid-template-columns: 170px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
@@ -39,6 +39,28 @@
 }
 .prefs-layout nav .selected svg {
   color: var(--accent);
+}
+.language-group svg:last-child {
+  margin-left: auto;
+}
+.language-group[aria-expanded='false'] svg:last-child {
+  transform: rotate(-90deg);
+}
+#language-pages {
+  margin-left: 16px;
+  border-left: 1px solid var(--border);
+  padding-left: 6px;
+}
+#language-pages button {
+  gap: 7px;
+  padding: 0 9px;
+  font-size: 13px;
+  height: 33px;
+}
+#language-pages button:disabled,
+.plugin-row .prefs-link:disabled {
+  color: var(--muted);
+  opacity: 0.58;
 }
 .settings-pane {
   padding: 22px 25px 24px;
@@ -96,6 +118,7 @@
 }
 .settings-pane input:not([type='range'], [type='color']),
 .settings-pane select,
+.standard-picker > button,
 .prefs-field {
   background: var(--bar);
   color: var(--title);
@@ -400,7 +423,7 @@
 }
 @media (max-width: 760px) {
   .prefs-layout {
-    grid-template-columns: 140px minmax(0, 1fr);
+    grid-template-columns: 150px minmax(0, 1fr);
   }
   .settings-pane {
     padding: 16px;
@@ -420,6 +443,7 @@
   .prefs-layout nav {
     display: flex;
     flex-shrink: 0;
+    flex-wrap: wrap;
     padding: 6px;
     gap: 2px;
   }
@@ -428,8 +452,17 @@
     width: auto;
     margin: 0;
   }
-  .prefs-layout nav svg {
+  .prefs-layout nav svg:not(.lucide-chevron-down) {
     display: none;
+  }
+  #language-pages:not([hidden]) {
+    display: flex;
+    order: 1;
+    padding: 4px 0 0;
+    margin: 0;
+    border: 0;
+    border-top: 1px solid var(--border);
+    width: 100%;
   }
   .settings-pane {
     flex: 1;
@@ -460,9 +493,83 @@
 .jdk-settings .setting-row {
   padding: 13px 0;
 }
+.standard-picker,
 .jdk-settings select {
   width: 46%;
   text-overflow: ellipsis;
+}
+.standard-picker {
+  position: relative;
+  min-width: 0;
+}
+.standard-picker > button {
+  width: 100%;
+  justify-content: space-between;
+}
+.standard-picker > button[aria-expanded='true'] {
+  border-color: var(--accent);
+}
+.standard-picker > button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+.standard-popup {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  top: calc(100% + 5px);
+  width: max(100%, min(350px, 100vw - 78px));
+  background: var(--pop);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.standard-popup.above {
+  bottom: calc(100% + 5px);
+  top: auto;
+}
+.standard-popup [role='listbox'] {
+  padding: 4px;
+  scroll-padding-block: 4px;
+}
+.standard-popup [role='option'] {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  min-height: 36px;
+  color: var(--title);
+  cursor: pointer;
+}
+.standard-popup.compact [role='option'] {
+  min-height: 26px;
+  padding-block: 4px;
+}
+.standard-popup.compact .prefs-link {
+  height: 28px;
+}
+.standard-popup [role='option'] small {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.standard-popup [aria-selected='true'] {
+  color: var(--accent);
+  background: var(--selected);
+}
+.standard-popup .highlight:not([aria-selected='true']) {
+  background: var(--hover);
+}
+.standard-popup .prefs-link {
+  border-radius: 0;
+  border-top: 1px solid var(--border);
+  height: 32px;
+}
+.standard-popup .prefs-link[aria-expanded='true'] svg {
+  transform: rotate(180deg);
 }
 .jdk-toolbar {
   margin: 22px 0 9px;
@@ -540,6 +647,14 @@
   font-size: 12px;
 }
 @media (min-width: 611px) and (max-width: 760px) {
+  #language-pages {
+    margin-left: 10px;
+    padding-left: 3px;
+  }
+  #language-pages button {
+    gap: 5px;
+    padding: 0 5px;
+  }
   .prefs-layout nav button {
     padding: 0 5px;
     gap: 5px;
@@ -550,6 +665,7 @@
     align-items: stretch;
     flex-direction: column;
   }
+  .standard-picker,
   .jdk-settings select {
     width: 100%;
   }

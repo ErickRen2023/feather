@@ -3,6 +3,7 @@ import { Check, Pencil, Plus, ScanSearch, Trash2, X } from 'lucide-react'
 import { jdk, type JavaSettings, type Jdk, type JdkRequest } from '../language/java'
 import { desktop } from '../workspace/storage'
 import { Tool } from './Icons'
+import { JavaStandardPicker } from './JavaStandardPicker'
 
 type RowAction = Extract<JdkRequest, { kind: 'rename' | 'remove' }>
 
@@ -100,33 +101,15 @@ export function JdkSettings({ changed }: { changed: () => void }) {
               <label htmlFor="java-standard">Java 语言标准</label>
               <small>每个 JDK 可单独设置语法和标准库版本</small>
             </div>
-            <select
-              id="java-standard"
-              value={selected?.release ?? ''}
-              disabled={busy || !selected || !settings.releases.length}
-              onChange={(e) =>
-                selected &&
-                void configure({
-                  kind: 'standard',
-                  home: selected.home,
-                  release: Number(e.target.value) || null,
-                })
+            <JavaStandardPicker
+              major={selected?.info?.major}
+              value={selected?.release ?? null}
+              releases={settings.releases}
+              busy={busy}
+              onChange={(release) =>
+                selected && void configure({ kind: 'standard', home: selected.home, release })
               }
-            >
-              <option value="">
-                {selected ? '跟随 JDK（Java ' + selected.info?.major + '）' : '请先选择 JDK'}
-              </option>
-              {selected?.release && !settings.releases.includes(selected.release) && (
-                <option value={selected.release} disabled>
-                  Java {selected.release}（不可用）
-                </option>
-              )}
-              {settings.releases.map((release) => (
-                <option key={release} value={release}>
-                  Java {release}
-                </option>
-              ))}
-            </select>
+            />
           </div>
           <div className="prefs-row jdk-toolbar">
             <strong>本机 JDK</strong>

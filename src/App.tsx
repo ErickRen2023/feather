@@ -564,7 +564,8 @@ export default function App() {
     run,
     blocked: !!(confirm || dialog || popup || wb.candidates),
     escape() {
-      if (document.querySelector('.binding-editor')) return false
+      if (document.querySelector('.binding-editor, .prefs [role="combobox"][aria-expanded="true"]'))
+        return false
       const choosing = !!wb.candidates
       wb.dismissCandidates()
       if (choosing) {
