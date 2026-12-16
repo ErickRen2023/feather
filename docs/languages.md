@@ -5,9 +5,10 @@
 | 范围 | 当前能力 |
 | --- | --- |
 | TypeScript、TSX、JavaScript、JSX | TypeScript 语言服务提供类型推断、属性和方法补全、悬停信息、跨文件定义、引用与部分诊断。支持常见相对导入和 `@/` 到 `src/` 的映射。 |
-| Java | 本机 JDK 提供语法、类型诊断和库定义跳转。项目内保留符号索引、成员提示、定义与引用候选。 |
-| Python、C、C++、Go、Rust | 通过 Lezer 语法树索引常见声明、局部作用域和参数，提供项目符号补全、定义与同名引用候选。对常见接收对象提供成员提示。同名、重载、继承、复杂模块映射的解析可能不准确。 |
-| HTML、CSS、SCSS、Vue、JSON、SQL、MySQL、Markdown、XML、YAML、TOML、Kotlin、Swift、C#、PHP、Ruby、Lua、Shell、Dockerfile | 使用 CodeMirror 语言包按文件名加载高亮、相应的语言提示和文件内单词补全。 |
+| Java | Prettier Java 插件提供文件格式化。本机 JDK 提供语法、类型诊断和库定义跳转。项目内保留符号索引、成员提示、定义与引用候选。 |
+| Python、C、C++、Go、Rust | Go 支持用内置的 `go/format` 格式化文件。这些语言通过 Lezer 语法树索引常见声明、局部作用域和参数，提供项目符号补全、定义与同名引用候选。对常见接收对象提供成员提示。同名、重载、继承、复杂模块映射的解析可能不准确。 |
+| Markdown | 语法高亮、层级标题导航、实时预览和双向同步滚动。见[使用指南](guide.md#markdown-预览)。 |
+| HTML、CSS、SCSS、Vue、JSON、SQL、MySQL、XML、YAML、TOML、Kotlin、Swift、C#、PHP、Ruby、Lua、Shell、Dockerfile | 使用 CodeMirror 语言包按文件名加载高亮、相应的语言提示和文件内单词补全。 |
 
 - 单文件模式只访问所选文件。跨文件分析请打开整个目录。大项目索引构建期间可能暂时查不到符号。
 - 桌面端支持 5 MiB 以内的 UTF-8 文本，保留 UTF-8 BOM 和常见的 CRLF / LF 换行风格。超过 50 万字符的文件暂停后台分析。

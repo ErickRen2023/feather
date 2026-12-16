@@ -32,6 +32,7 @@ export async function connectDesktop(p: Page, dir: string) {
   // Replace only desktop transport and windowing. All project I/O, Git and JDK requests
   // run through the Rust implementation against an isolated on-disk repository.
   await p.exposeFunction('requestFromDesktop', (cmd: string, args: unknown) => {
+    if (cmd === 'titlebar_metrics') return [26, 64]
     if (cmd.startsWith('plugin:')) return cmd.endsWith('is_fullscreen') ? false : 1
     const result = JSON.parse(
       execFileSync(bridge, [dir], {

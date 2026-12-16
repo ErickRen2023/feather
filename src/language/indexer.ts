@@ -101,6 +101,27 @@ export function indexText(path: string, text: string): Indexed {
     }
     return { symbols, tokens }
   }
+  if (lang === 'md') {
+    const headings: { level: number; symbol: SymbolInfo }[] = []
+    parser.parse(text).iterate({
+      enter({ name, from, to }) {
+        const match = /^(?:ATX|Setext)Heading([1-6])$/.exec(name)
+        if (!match) return
+        const level = Number(match[1])
+        const title = text
+          .slice(from, to)
+          .replace(/^#+\s*/, '')
+          .replace(/(?:\s+#+|\n[=-]+)\s*$/, '')
+          .trim()
+        if (!title) return
+        while (headings.length && headings.at(-1)!.level >= level) headings.pop()!.symbol.bodyEnd = from
+        const symbol = { path, from, to, kind: 'heading', name: title, bodyEnd: text.length }
+        headings.push({ level, symbol })
+        symbols.push(symbol)
+      },
+    })
+    return { symbols, tokens }
+  }
   const issues: Issue[] = []
   let importEnd = 0
   parser.parse(text).iterate({
@@ -173,7 +194,19 @@ export function indexText(path: string, text: string): Indexed {
         : kind === 'function'
           ? text.slice(to, to + 120).match(/^\s*(\([^)\n]*\))/)?.[1]
           : undefined
-      symbols.push({ path, from, to, name, kind, scope, owner, qualifiers, detail: args })
+      let bodyEnd: number | undefined
+      if (kind === 'function' || kind === 'class') {
+        let declaration = node.parent
+        if (lang === 'cpp' && kind === 'function') {
+          while (
+            declaration &&
+            !/^(FunctionDefinition|Declaration|FieldDeclaration)$/.test(declaration.name)
+          )
+            declaration = declaration.parent
+        }
+        bodyEnd = declaration?.to
+      }
+      symbols.push({ path, from, to, name, kind, scope, owner, qualifiers, detail: args, bodyEnd })
     },
   })
   return { symbols, tokens, issues }

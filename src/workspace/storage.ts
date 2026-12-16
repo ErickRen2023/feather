@@ -5,15 +5,23 @@ export const desktop = isTauri()
 export const mac = /mac/i.test(navigator.platform)
 export type Entry = { path: string; folder: boolean; size: number }
 type Listing = { entries: Entry[]; truncated?: boolean; branch?: string }
-type NativeProject = Listing & { name: string; id: number; single: boolean; bookmark_id: string }
+type NativeProject = Listing & {
+  name: string
+  id: number
+  single: boolean
+  bookmark_id: string
+  root: string | null
+}
 export type Storage = Listing & {
   nativeId?: number
+  root?: string | null
   bookmarkId?: string
   git?: (request: import('./git').GitRequest) => Promise<unknown>
   name: string
   mode: 'example' | 'disk' | 'import'
   single?: boolean
   read: (path: string) => Promise<string>
+  readImage?: (path: string) => Promise<Blob>
   write: (path: string, text: string, original?: string) => Promise<void>
   mkdir: (path: string) => Promise<void>
   list: () => Promise<Listing>
@@ -96,6 +104,11 @@ async function chooseNative(single: boolean, external: boolean): Promise<Storage
     git: info.single ? undefined : (request) => invoke('git_action', { id, request }),
     mode: 'disk',
     read: (path) => invoke('read_file', { id, path }),
+    async readImage(path) {
+      const bytes = await invoke<ArrayBuffer>('read_image', { id, path })
+      const format = path.split('.').pop()!.toLowerCase()
+      return new Blob([new Uint8Array(bytes)], { type: 'image/' + (format === 'jpg' ? 'jpeg' : format) })
+    },
     write: (path, text, original) =>
       invoke('write_file', { id, path, text, original: original ?? null }),
     mkdir: (path) => invoke('create_folder', { id, path }),
@@ -153,6 +166,7 @@ async function chooseBrowser(single: boolean): Promise<Storage> {
     mode: 'disk',
     single,
     name: root.name,
+    readImage: (path) => handles.get(path)!.getFile(),
     read,
     list,
     async write(path, text, original) {
@@ -207,6 +221,11 @@ function importFiles(single: boolean): Promise<Storage | null> {
           mode: 'import',
           single,
           list,
+          async readImage(path) {
+            const file = files.get(path)
+            if (!(file instanceof File)) throw Error('图片不存在')
+            return file
+          },
           async read(path) {
             const v = files.get(path)
             return v instanceof File ? readWebFile(v) : (v ?? '')

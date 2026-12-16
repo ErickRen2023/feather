@@ -1,19 +1,49 @@
 import { createPortal } from 'react-dom'
-import { useRef, useLayoutEffect, useState, type PointerEvent, type ReactNode } from 'react'
-import { X, Check, CircleAlert, ChevronRight, LockKeyhole } from 'lucide-react'
+import {
+  lazy,
+  Suspense,
+  useRef,
+  useLayoutEffect,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from 'react'
+import {
+  X,
+  Check,
+  CircleAlert,
+  ChevronRight,
+  LockKeyhole,
+  CodeXml,
+  Columns2,
+  Eye,
+  Link2,
+  Unlink2,
+} from 'lucide-react'
 import { Editor } from '../editor/Editor'
 import type { Settings } from '../editor/settings'
+import { enabledPlugin } from '../language/plugins'
 import { fileName, parent } from '../language/model'
 import { dirty, type Buffer, type Workbench } from '../workspace/workbench'
 import type { Edge, Layout, Pane } from '../workspace/layout'
 import { FileIcon } from './Icons'
 import './panes.css'
 
+const MarkdownPreview = lazy(() => import('./MarkdownPreview'))
+const markdownModes = [
+  ['source', '仅编辑', CodeXml],
+  ['split', '编辑和预览', Columns2],
+  ['preview', '仅预览', Eye],
+] as const
+type MarkdownMode = (typeof markdownModes)[number][0]
+
 type Props = {
   wb: Workbench
   settings: Settings
   layout: Layout
   empty: ReactNode
+  zoomPane?: Pane
+  zoom: ReactNode
   close: (group: Pane, tabs: Buffer[]) => void
   menu: (
     name: 'gutter' | 'code' | 'tab',
@@ -67,9 +97,21 @@ function dropTarget(wb: Workbench, x: number, y: number): Drop | undefined {
   }
   return { group, edge, rect: box }
 }
-function EditorGroup({ wb, settings, layout: g, empty, close, menu }: Props & { layout: Pane }) {
+function EditorGroup({
+  wb,
+  settings,
+  layout: g,
+  empty,
+  close,
+  menu,
+  zoom,
+  zoomPane,
+}: Props & { layout: Pane }) {
   const strip = useRef<HTMLDivElement>(null)
   const b = g.active
+  const [mdMode, setMdMode] = useState<MarkdownMode>('split')
+  const [sync, setSync] = useState(true)
+  const markdown = b && enabledPlugin(b.path, settings.disabledPlugins)?.id === 'Markdown'
   const active = wb.current === g
   const [drop, setDrop] = useState<Drop>()
   const drag = useRef<{ x: number; y: number; tab: Buffer; dragged: boolean } | undefined>(undefined)
@@ -198,6 +240,31 @@ function EditorGroup({ wb, settings, layout: g, empty, close, menu }: Props & { 
               </span>
             </div>
             <div className="spacer" />
+            {markdown && (
+              <div role="group" aria-label="Markdown 视图" className="md-toolbar">
+                {markdownModes.map(([value, label, Icon]) => (
+                  <button
+                    key={value}
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={mdMode === value}
+                    onClick={() => setMdMode(value)}
+                  >
+                    <Icon size={15} />
+                  </button>
+                ))}
+                {mdMode === 'split' && (
+                  <button
+                    title={sync ? '关闭同步滚动' : '开启同步滚动'}
+                    aria-label="同步滚动"
+                    aria-pressed={sync}
+                    onClick={() => setSync(!sync)}
+                  >
+                    {sync ? <Link2 size={15} /> : <Unlink2 size={15} />}
+                  </button>
+                )}
+              </div>
+            )}
             {active && !b.library && (
               <button
                 className={'check-code ' + (wb.issues.length ? 'warning' : '')}
@@ -215,18 +282,36 @@ function EditorGroup({ wb, settings, layout: g, empty, close, menu }: Props & { 
               </button>
             )}
           </div>
-          <Editor
-            key={b.reload ?? 0}
-            wb={wb}
-            group={g}
-            buffer={b}
-            settings={settings}
-            marks={wb.bookmarks}
-            onMenu={(name, x, y, pos) => {
-              wb.selectPane(g)
-              menu(name, x, y, b, g, pos)
-            }}
-          />
+          <div className="editor-body">
+            <div className="editor-source" hidden={markdown && mdMode === 'preview'}>
+              <Editor
+                key={b.reload ?? 0}
+                wb={wb}
+                group={g}
+                buffer={b}
+                settings={markdown && mdMode === 'split' ? { ...settings, wrap: true } : settings}
+                marks={wb.bookmarks}
+                onMenu={(name, x, y, pos) => {
+                  wb.selectPane(g)
+                  menu(name, x, y, b, g, pos)
+                }}
+              />
+              {zoomPane === g && zoom}
+            </div>
+            {markdown && mdMode !== 'source' && (
+              <Suspense fallback={<div className="spacer" />}>
+                <MarkdownPreview
+                  key={b.path}
+                  path={b.path}
+                  wb={wb}
+                  text={b.text}
+                  group={g}
+                  sync={mdMode === 'split' && sync}
+                  previewOnly={mdMode === 'preview'}
+                />
+              </Suspense>
+            )}
+          </div>
         </>
       ) : (
         empty

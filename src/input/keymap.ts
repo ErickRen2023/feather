@@ -39,6 +39,8 @@ export const commands = {
   references: command('查找引用', 'Shift+F12', 'Alt+F7'),
   related: command('跳转到相关代码', mac ? 'Meta+Ctrl+ArrowUp' : 'Ctrl+Alt+Home'),
   copyReference: command('复制引用 · Copy Reference', key('Alt+Shift+KeyC')),
+  copyAbsolute: command('复制绝对位置 · Copy Absolute Location', key('Alt+Shift+KeyA')),
+  format: command('格式化代码', key('Alt+KeyL')),
   copyLine: command('复制行位置 · Copy Line Location', key('Alt+Shift+KeyL')),
   lastEdit: command('返回上次编辑位置', key('Shift+Backspace')),
   back: command('返回上一光标位置', 'Alt+ArrowLeft', 'MouseBack'),

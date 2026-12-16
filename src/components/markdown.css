@@ -1,0 +1,112 @@
+.markdown-preview {
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  user-select: text;
+  -webkit-user-select: text;
+  background: var(--editor);
+  color: var(--fg);
+  font-size: var(--zoom-font);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.editor-source:not([hidden]) + .markdown-preview {
+  border-left: 1px solid var(--border);
+}
+.markdown-preview article {
+  max-width: 820px;
+  margin: auto;
+  padding: 18px clamp(14px, 4cqw, 34px) 24vh;
+}
+.markdown-preview :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--title);
+  line-height: 1.32;
+  font-weight: 600;
+  margin: 1.25em 0 0.55em;
+  scroll-margin: 16px;
+}
+.markdown-preview :is(h1, h2) {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.35em;
+}
+.markdown-preview h1 {
+  font-size: 1.85em;
+}
+.markdown-preview h2 {
+  font-size: 1.45em;
+}
+.markdown-preview h3 {
+  font-size: 1.22em;
+}
+.markdown-preview :is(p, ol, ul, pre, table, blockquote) {
+  margin: 0 0 1em;
+}
+.markdown-preview article > :first-child {
+  margin-top: 0;
+}
+.markdown-preview :is(ol, ul) {
+  padding-left: 1.65em;
+}
+.markdown-preview li + li {
+  margin-top: 0.24em;
+}
+.markdown-preview li :is(ul, ol) {
+  margin: 0;
+}
+.markdown-preview blockquote {
+  padding: 0.2em 1em;
+  color: var(--muted);
+  border-left: 3px solid var(--accent);
+}
+.markdown-preview blockquote > :last-child {
+  margin-bottom: 0;
+}
+.markdown-preview :is(code, pre) {
+  font: 0.92em/1.6 var(--code-font);
+  background: var(--line);
+  border-radius: 4px;
+}
+.markdown-preview code {
+  padding: 0.12em 0.32em;
+}
+.markdown-preview pre {
+  overflow: auto;
+  border: 1px solid var(--border);
+  padding: 12px 14px;
+  tab-size: 4;
+}
+.markdown-preview pre code {
+  padding: 0;
+  font-size: inherit;
+}
+.markdown-preview a {
+  color: var(--blue);
+  text-underline-offset: 3px;
+}
+.markdown-preview img {
+  max-width: 100%;
+}
+.markdown-preview .md-image {
+  color: var(--muted);
+  font-style: italic;
+}
+.markdown-preview table {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+  border-collapse: collapse;
+}
+.markdown-preview :is(th, td) {
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+}
+.markdown-preview :is(th, tr:nth-child(even)) {
+  background: var(--line);
+}
+.markdown-preview hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1.5em 0;
+}

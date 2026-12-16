@@ -25,38 +25,65 @@ async function write(result: Promise<string>) {
     if (!legacyCopy(await result)) throw error
   }
 }
-export async function copyLocation(wb: Workbench, mode: 'copyReference' | 'copyLine', point?: number) {
+
+export function absolutePath(root: string, path: string) {
+  // Windows canonical paths can have a verbatim drive or UNC prefix.
+  const windows = !root.startsWith('/')
+  if (windows) root = root.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '')
+  if (!path) return root
+  if (windows) return root.replace(/\\$/, '') + '\\' + path.replaceAll('/', '\\')
+  return root.replace(/\/$/, '') + '/' + path
+}
+
+export async function copyText(wb: Workbench, value: string | Promise<string>) {
+  try {
+    await write(Promise.resolve(value))
+    wb.alert('已复制  ' + (await value))
+  } catch (error) {
+    wb.alert('复制失败 · ' + String(error))
+  }
+}
+
+export async function copyLocation(
+  wb: Workbench,
+  mode: 'copyReference' | 'copySignature' | 'copyAbsolute' | 'copyLine',
+  point?: number,
+) {
   const b = wb.active,
     view = wb.editor
   if (!b || !view) return
+  const root = wb.project.root
+  if (mode === 'copyAbsolute' && (!root || b.library))
+    return wb.alert('绝对位置仅适用于桌面端打开的本地文件')
   const { doc, selection } = view.state
   const pos = point ?? selection.main.head
   const { from, to } = selection.main
   const selected = from !== to && from <= pos && pos <= to
   const start = selected ? from : pos
   const range = {
-    path: b.path,
+    path: mode === 'copyAbsolute' && root ? absolutePath(root, b.path) : b.path,
     line: doc.lineAt(start).number,
     endLine: doc.lineAt(selected ? to - 1 : pos).number,
   }
   const provider = wb.pluginEnabled(b.path) ? pluginFor(b.path)?.references : undefined
   const location = (provider ?? plainReferences).lineLocation(range)
   const resolve = async () => {
-    if (mode === 'copyLine' || !provider || b.text.length > 500000) return location
+    if (mode === 'copyLine' || mode === 'copyAbsolute' || !provider || b.text.length > 500000)
+      return location
     wb.sync()
-    const symbol = await wb.client.ask('resolve', b.path, selected ? from : pos)
+    const symbol = await wb.client.ask(
+      'resolve',
+      b.path,
+      selected ? from : pos,
+      mode === 'copySignature' ? 'signature' : undefined,
+    )
     if (!symbol) return location
     return (pluginFor(symbol.path)?.references ?? provider).reference({
       symbol,
+      withSignature: mode === 'copySignature',
       text: wb.documents.get(symbol.path) ?? '',
     })
   }
-  try {
-    const result = resolve()
-    await write(result)
-    wb.alert('已复制  ' + (await result))
-  } catch (error) {
-    wb.alert('复制失败 · ' + String(error))
-  }
+  await copyText(wb, resolve())
   if (wb.editor === view) view.focus()
 }

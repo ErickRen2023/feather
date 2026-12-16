@@ -40,6 +40,7 @@ pub struct Root {
 pub struct Snapshot {
     id: u64,
     bookmark_id: String,
+    root: Option<String>,
     name: String,
     entries: Vec<Entry>,
     single: bool,
@@ -192,6 +193,7 @@ impl Root {
         self.single.hash(&mut key);
         Ok(Snapshot {
             id: self.id,
+            root: self.path.to_str().map(str::to_owned),
             bookmark_id: format!("local-{:016x}", key.finish()),
             name: self.single.clone().unwrap_or_else(|| {
                 self.path
@@ -207,7 +209,7 @@ impl Root {
         })
     }
 
-    pub fn read(&self, relative: &str) -> Result<String, String> {
+    fn read_bytes(&self, relative: &str) -> Result<Vec<u8>, String> {
         let path = self.resolve(relative)?;
         if !path.is_file() {
             return Err("文件不存在".into());
@@ -221,6 +223,25 @@ impl Root {
         if bytes.len() as u64 > MAX_FILE {
             return Err("仅支持 5 MB 以内的文件".into());
         }
+        Ok(bytes)
+    }
+
+    pub fn read_image(&self, relative: &str) -> Result<Vec<u8>, String> {
+        let bytes = self.read_bytes(relative)?;
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+            || bytes.starts_with(b"\xff\xd8\xff")
+            || bytes.starts_with(b"GIF87a")
+            || bytes.starts_with(b"GIF89a")
+            || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+        {
+            Ok(bytes)
+        } else {
+            Err("不支持的预览图片".into())
+        }
+    }
+
+    pub fn read(&self, relative: &str) -> Result<String, String> {
+        let bytes = self.read_bytes(relative)?;
         if bytes.contains(&0) {
             return Err("无法编辑二进制文件".into());
         }
@@ -319,6 +340,8 @@ mod tests {
         fs::write(dir.path().join("foo.bin"), [0, 1]).unwrap();
         root.mkdir("node_modules").unwrap();
         assert!(root.read("foo.bin").is_err());
+        assert!(root.read_image("foo.bin").is_err());
+        assert!(root.read_image("../outside.png").is_err());
         assert_eq!(root.list().unwrap().entries.len(), 1);
     }
 }

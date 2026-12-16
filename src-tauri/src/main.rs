@@ -97,6 +97,18 @@ async fn read_file(
 }
 
 #[tauri::command]
+async fn read_image(
+    state: State<'_, ActiveProject>,
+    id: u64,
+    path: String,
+) -> Result<tauri::ipc::Response, String> {
+    state
+        .get(id)?
+        .read_image(&path)
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
 async fn write_file(
     state: State<'_, ActiveProject>,
     id: u64,
@@ -267,6 +279,7 @@ fn main() {
             export_file,
             list_project,
             read_file,
+            read_image,
             write_file,
             create_folder
         ])

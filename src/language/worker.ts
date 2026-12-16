@@ -33,7 +33,22 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
     case 'related':
       return relatedLocations(index, path, pos, query as RelatedScope, ts)
     case 'resolve': {
-      const defs = ts ? ts.locations(path, pos, false) : index.definitions(path, pos)
+      const declarations = ts ? undefined : index.definitions(path, pos)
+      // Overloads have one copyable method name even when the exact signature is ambiguous.
+      if (declarations && declarations.length > 1 && family(path) === 'java' && query !== 'signature') {
+        const first = declarations[0]
+        if (
+          declarations.every(
+            (s) =>
+              s.kind === 'function' &&
+              s.path === first.path &&
+              s.owner === first.owner &&
+              s.qualifiers?.join('.') === first.qualifiers?.join('.'),
+          )
+        )
+          return first
+      }
+      const defs = declarations ?? ts!.locations(path, pos, false)
       const target = defs.length === 1 ? defs[0] : { path, from: pos }
       const text = index.contents.get(target.path) ?? ''
       return (

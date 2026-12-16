@@ -637,8 +637,9 @@ export function Preferences({
   change,
   close,
   onJdkChange,
-}: Props & { close: () => void; onJdkChange: () => void }) {
-  const [selected, select] = useState<Page>('general')
+  initialPage,
+}: Props & { close: () => void; onJdkChange: () => void; initialPage: Page }) {
+  const [selected, select] = useState<Page>(initialPage)
   const [expanded, setExpanded] = useState(true)
   const javaDisabled = s.disabledPlugins.includes('Java')
   const page = selected === 'java' && javaDisabled ? 'plugins' : selected

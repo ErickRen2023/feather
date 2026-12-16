@@ -54,6 +54,7 @@ fn handle(input: Value) -> Result<Value, String> {
             serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?
         )?),
         "read_file" => json!(root.read(path)?),
+        "read_image" => json!(root.read_image(path)?),
         "write_file" => {
             root.save(
                 path,

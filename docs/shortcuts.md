@@ -15,6 +15,8 @@
 | 返回上次编辑位置 | ⌘⇧⌫ | Ctrl+Shift+Backspace |
 | 跳转到相关代码 | ⌃⌘↑ | Ctrl+Alt+Home |
 | 复制引用 / 复制行位置 | ⌘⌥⇧C / ⌘⌥⇧L | Ctrl+Alt+Shift+C / Ctrl+Alt+Shift+L |
+| 复制绝对位置（含行号） | ⌘⌥⇧A | Ctrl+Alt+Shift+A |
+| 格式化 Java 或 Go 文件 | ⌘⌥L | Ctrl+Alt+L |
 | Git 更改与提交 | ⌘9 | Ctrl+9 |
 | 手动补全 | Ctrl+Space 或 ⌥/ | Ctrl+Space 或 Alt+/ |
 | 新建 / 保存 / 全部保存 | ⌘N / ⌘S / ⌘⇧S | Ctrl+N / Ctrl+S / Ctrl+Shift+S |

@@ -51,6 +51,26 @@ Feather 在本机索引项目，提供代码补全、定义和引用跳转、分
 open -n /Applications/Feather.app --args "$PWD/examples/nimbus"
 ```
 
+## 文件结构与长文件
+
+按 ⌘7 打开文件结构。类、方法和局部变量按声明层级排列。用箭头折叠或展开子项，点击名称可跳到声明。Markdown 按标题级别组织。
+
+试试示例中的 [WeatherYear.java](../examples/nimbus/tools/WeatherYear.java)。滚动到文件中段，顶部会保留外层类、季度类和月份方法。点击任一吸顶行可回到声明。
+
+## Markdown 预览
+
+打开 `.md`、`.markdown` 或 `.mkd` 文件，在面包屑右侧切换「仅编辑」「编辑和预览」「仅预览」。默认分屏，源码自动换行。滚动任一侧，另一侧会跟随到相应段落。点击链条按钮可暂停或重新开启同步。
+
+预览支持表格、引用、代码块、文档内标题链接和项目内文件链接。打开项目目录时可预览项目内 5 MiB 以内的 PNG、JPEG、GIF 和 WebP 图片。原始 HTML 显示为文本，远程图片不会自动下载。
+
+![Markdown 分屏预览](markdown.png)
+
+## 格式化代码
+
+在 Java 或 Go 文件中右键选择「格式化代码」，也可以按 ⌘⌥L。Java 使用 Prettier Java 插件，默认 4 空格缩进、100 列行宽。Go 使用随应用提供的 `go/format`，无需安装 Go。两者都在本地运行。
+
+格式化作用于整个文件，支持一次撤销。成功后沿用当前的自动保存设置。如果代码无法解析或你在等待期间又做了修改，编辑器会保留原文。
+
 ## 行书签
 
 右键点击行号可给该行添加或移除书签，紫色标签会随代码行移动。按 F3 切换当前行书签，F2 和 ⇧F2 在项目内循环跳转。按 ⌘F3 可输入文件名、行号或代码筛选，再用 ↑ ↓ 和回车跳转。也可按 ⌘2 打开书签侧栏直接选择。桌面端按项目路径在本机保存书签，无需改动项目文件。
@@ -68,19 +88,23 @@ open -n /Applications/Feather.app --args "$PWD/examples/nimbus"
 | 文件或语言 | 「复制引用」示例 |
 | --- | --- |
 | JavaScript、TypeScript 与 JSX、TSX | `src/services/client.ts#fetchWeather` |
-| Java | `org.app.Service#start(String, int)` |
+| Java | `org.app.Service#start` |
 | Python | `tools.analyze.Service.run` |
 | Go | `api.Server.Start` |
 | Rust | `crate::api::Server::start` |
 | C、C++ | `start`、`api::Server::start` |
 | Kotlin、PHP 的常见声明 | `dev.app.App.start`、`App\Net\Server::start` |
 
+需要区分 Java 重载时，在方法声明上右键选择「复制方法签名」可得到 `org.app.Service#start(String, int)`。
+
+在桌面端打开本地文件或项目后，右键点击代码或行号，选择「复制绝对位置」即可复制 `/Users/me/demo/src/Main.java:42`。多行选区会带上行号范围。右键点击项目树中的文件、文件夹或编辑器标签，还可以复制名称、相对路径或不带行号的绝对路径。内置示例、浏览器文件和只读库没有可供外部工具打开的本机绝对路径。
+
 每个 [语言插件](../src/language/plugins.ts) 都有一个 [ReferenceProvider](../src/language/references.ts)，分别实现 `reference` 和 `lineLocation`。设计参考 [IntelliJ IDEA 的复制操作](https://www.jetbrains.com/help/idea/working-with-source-code.html)和 [PyCharm 的 Copy Reference](https://www.jetbrains.com/help/pycharm/working-with-source-code.html)。仅有语法高亮的插件可使用通用声明识别。符号不明确、插件停用或超过分析上限时回退到行位置。
 
 ## 自定义编辑器
 
 - 「常规」默认开启自动保存和输入补全。可单独调整自动换行、缩略图和缩进。升级时保留已保存的设置。
-- [「字体」](fonts.png)可以输入本机字体名，设置 8–48 px 的字号、字重、行距和连字。默认开启「滚轮调整字号」。在代码区按住 ⌘ 滚动时，[右上角的提示](zoom.png)会显示当前字号。点击「恢复到 14 px」或按 ⌘0 即可恢复设置中的字号。设置为 18 px 时，按钮也会变成「恢复到 18 px」。关闭滚轮缩放后仍可用键盘调整。Windows 和 Linux 使用 Ctrl。
+- [「字体」](fonts.png)可以输入本机字体名，设置 8–48 px 的字号、字重、行距和连字。默认开启「滚轮调整字号」。在代码区按住 ⌘ 滚动时，[当前编辑区底部的提示](zoom.png)会显示字号。点击提示里的齿轮可直接打开字体设置。点击「恢复到 14 px」或按 ⌘0 即可恢复设置中的字号。设置为 18 px 时，按钮也会变成「恢复到 18 px」。关闭滚轮缩放后仍可用键盘调整。Windows 和 Linux 使用 Ctrl。
 - 「配色方案」支持用取色器或十六进制颜色值调整编辑区、语法高亮和界面。要保留原配色，先点「另存为…」创建副本。单个颜色和整套配色都能还原。
 - [「语言支持 → 语言插件」](plugins.png)顶部的按钮可一次开启或关闭全部 29 个常用插件，搜索和筛选不影响操作范围。全部启用时显示「全部关闭」，有插件停用时显示「全部开启」。也可按名称或扩展名搜索，逐个开关。停用后文件随即切换到纯文本，保留内容、撤销记录、全文搜索和保存，后台索引同时移除对应语言的符号。开启后自动恢复解析。
 - 「快捷键」可以搜索操作、修改或移除现有绑定，点加号添加另一种快捷方式。录制第一组合后，可点击第二组合再录制一次。支持键盘、鼠标键、滚轮、触控板重按与捏合，均可配合修饰键。鼠标和触控板绑定在编辑区生效。连续组合需要在 2.2 秒内完成，按 Esc 取消。遇到冲突会列出受影响的操作。
