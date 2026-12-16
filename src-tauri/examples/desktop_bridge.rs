@@ -4,6 +4,8 @@
 mod git;
 #[path = "../src/java.rs"]
 mod java;
+#[path = "../src/java_settings.rs"]
+mod java_settings;
 #[path = "../src/project.rs"]
 mod project;
 use serde_json::{json, Value};
@@ -16,30 +18,35 @@ fn handle(input: Value) -> Result<Value, String> {
     let output = match input["cmd"].as_str().unwrap_or_default() {
         "list_project" | "choose_project" => json!(root.list()?),
         "java_jdk" => {
-            let jdk = java::configured(&config)?;
-            match input["action"].as_str() {
-                Some("select") => json!(java::configure(
-                    &config,
-                    jdk.as_ref().map(|j| j.home.as_path())
-                )?),
-                Some("auto") => json!(java::configure(&config, None)?),
-                _ => json!(jdk),
-            }
+            let request =
+                serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?;
+            // Simulate picking the first installed JDK, regardless of the managed list.
+            let selected = if matches!(request, java_settings::Request::Add) {
+                java_settings::configured(tempfile::tempdir().map_err(|e| e.to_string())?.path())?
+                    .map(|p| p.home)
+            } else {
+                None
+            };
+            json!(java_settings::configure(
+                &config,
+                request,
+                selected.as_deref(),
+                |home| java::Service::default().releases(home)
+            )?)
         }
         "java_analyze" => {
-            let Some(jdk) = java::configured(&config)? else {
+            let Some(jdk) = java_settings::configured(&config)? else {
                 return Ok(Value::Null);
             };
             root.resolve(path)?;
             let service = java::Service::default();
             let result = service.analyze(
-                &jdk.home,
+                &jdk,
                 Some(root.directory()?),
                 path,
                 input["text"].as_str().unwrap(),
                 input["pos"].as_u64().map(|n| n as u32),
             )?;
-            service.stop();
             json!(result)
         }
         "git_action" => json!(git::run(

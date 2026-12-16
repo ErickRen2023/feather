@@ -141,7 +141,13 @@ open -n ./release/Feather.app --args "$PWD/examples/nimbus"
 
 ### Java 解析器
 
-在「编辑器设置 → 语言插件」搜索 `JDK`，点击 Java 旁的[「配置 JDK」](docs/plugins.png)。桌面端会自动检测本机 JDK 11 或更高版本，也可选择包含 `bin/java` 和 `bin/javac` 的主目录。macOS 支持选择 `.jdk` 包或其中的 `Contents/Home`。选择保存在本机，点击「恢复自动检测」即可清除。
+打开「编辑器设置 → Java 语言设置」，或在「语言插件」中点击 Java 旁的[「前往 Java 语言设置」](docs/plugins.png)。桌面版使用本机安装的 JDK 11 或更高版本，设置对这台电脑上的所有项目生效。
+
+- 在[「本机 JDK」列表](docs/java-settings.png)中扫描、添加、重命名或移除 JDK。选择包含 `bin/java` 和 `bin/javac` 的主目录，macOS 也支持 `.jdk` 包或其中的 `Contents/Home`。移除只影响列表，不会卸载 JDK。
+- 「当前 JDK」可指定一个安装版本，也可自动使用列表中第一个可用的 JDK。「Java 语言标准」默认跟随 JDK，也可以从编译器支持的版本中选择。每个 JDK 的标准单独保存在本机。
+- 例如，选用 JDK 21 和 Java 8 时，编辑器会用 [`javac --release`](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html#compiling-for-earlier-releases-of-the-platform) 按 Java 8 的语法和标准库 API 检查代码，标出 `"ab".repeat(2)` 等不兼容的调用。源码跳转仍使用所选 JDK 的源码，项目的 Maven 或 Gradle 配置保持不变。
+
+### Java 代码检查和跳转
 
 - 编辑时直接检查未保存的内容。例如在示例 `Station.java` 类中添加 `String a = 1;`，编辑器会标出 `1`，在[「问题」面板显示类型错误](docs/java-diagnostics.png)。网页版和未检测到 JDK 时只检查基础语法和部分字面量类型错误。
 - 按住 ⌘（Windows 和 Linux 使用 Ctrl）点击 `String` 可定位到 `java.lang.String`。优先打开 JDK 的 `src.zip` 或依赖的 `*-sources.jar`，缺少源码时显示从二进制类读取的声明。库标签只读，支持后退和前进。
@@ -187,4 +193,4 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-本机单独运行 Cargo 可以先在当前终端执行 `source ~/Library/Caches/feather-tools/env`。端到端测试使用生产构建。桌面端集成测试通过 [Rust 测试适配器](src-tauri/examples/desktop_bridge.rs) 运行。Java 用例需要 JDK 11+，覆盖未保存内容的类型检查、JDK 设置、源码跳转和只读保护。Git 测试需要 Git 和 Cargo，操作临时仓库，验证暂存、自动提交、修订、历史、分支切换和多处冲突的解决。其他用例验证同文件光标导航、分屏拖拽、声明吸顶和复制代码位置，也覆盖字体与配色自定义、插件启停、快捷键录制与冲突处理、跨文件书签、定义和引用、模拟 WebKit 重按与捏合、输入补全、文件保存、搜索、诊断和小窗口布局。Chromium 使用临时浏览器文件系统验证保存冲突，WebKit 验证导入与下载。桌面版还用独立的磁盘工程验证了冷启动、导航、标准库补全、保存和退出提示。
+本机单独运行 Cargo 可以先在当前终端执行 `source ~/Library/Caches/feather-tools/env`。端到端测试使用生产构建。桌面端集成测试通过 [Rust 测试适配器](src-tauri/examples/desktop_bridge.rs) 运行。Java 用例需要 JDK 11+，覆盖未保存内容的类型检查、JDK 切换、语言标准、源码跳转和只读保护。Git 测试需要 Git 和 Cargo，操作临时仓库，验证暂存、自动提交、修订、历史、分支切换和多处冲突的解决。其他用例验证同文件光标导航、分屏拖拽、声明吸顶和复制代码位置，也覆盖字体与配色自定义、插件启停、快捷键录制与冲突处理、跨文件书签、定义和引用、模拟 WebKit 重按与捏合、输入补全、文件保存、搜索、诊断和小窗口布局。Chromium 使用临时浏览器文件系统验证保存冲突，WebKit 验证导入与下载。桌面版还用独立的磁盘工程验证了冷启动、导航、标准库补全、保存和退出提示。

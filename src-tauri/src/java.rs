@@ -1,8 +1,8 @@
-//! Local JDK discovery and a lazy, bounded javac process. No project command,
-//! executable path, compiler flags or classpath are accepted from the webview.
+//! Lazy, bounded javac process. The native registry supplies the JDK and release.
+use crate::java_settings::{Profile, JAVA};
 use serde::Serialize;
 use std::{
-    env, fs,
+    fs,
     io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -10,124 +10,6 @@ use std::{
     time::Duration,
 };
 use tempfile::TempDir;
-
-const JAVA: &str = if cfg!(windows) { "java.exe" } else { "java" };
-const JAVAC: &str = if cfg!(windows) { "javac.exe" } else { "javac" };
-
-#[derive(Serialize, Clone, Debug)]
-pub struct Jdk {
-    pub home: PathBuf,
-    version: String,
-    sources: bool,
-    custom: bool,
-}
-
-fn locate(path: &Path, custom: bool) -> Option<Jdk> {
-    let home = if path.join("Contents/Home").is_dir() {
-        path.join("Contents/Home")
-    } else if path.ends_with("bin") {
-        path.parent()?.to_owned()
-    } else {
-        path.to_owned()
-    };
-    if !home.is_absolute()
-        || !home.join("bin").join(JAVA).is_file()
-        || !home.join("bin").join(JAVAC).is_file()
-    {
-        return None;
-    }
-    let release = fs::read_to_string(home.join("release")).ok()?;
-    let version = release
-        .lines()
-        .find_map(|l| l.strip_prefix("JAVA_VERSION="))?
-        .trim_matches('"');
-    if version.split(['.', '-', '+']).next()?.parse::<u32>().ok()? < 11 {
-        return None;
-    }
-    Some(Jdk {
-        sources: home.join("lib/src.zip").is_file() || home.join("src.zip").is_file(),
-        home,
-        version: version.into(),
-        custom,
-    })
-}
-
-fn detect() -> Option<Jdk> {
-    if let Some(jdk) = env::var_os("JAVA_HOME").and_then(|p| locate(Path::new(&p), false)) {
-        return Some(jdk);
-    }
-    if let Some(paths) = env::var_os("PATH") {
-        for dir in env::split_paths(&paths).filter(|dir| dir.is_absolute()) {
-            if let Ok(bin) = dir.join(JAVAC).canonicalize() {
-                if let Some(jdk) = bin.parent().and_then(|p| locate(p, false)) {
-                    return Some(jdk);
-                }
-            }
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(output) = Command::new("/usr/libexec/java_home")
-            .args(["-v", "11+"])
-            .output()
-        {
-            if output.status.success() {
-                if let Some(jdk) = locate(
-                    Path::new(String::from_utf8_lossy(&output.stdout).trim()),
-                    false,
-                ) {
-                    return Some(jdk);
-                }
-            }
-        }
-        for prefix in ["/opt/homebrew/opt", "/usr/local/opt"] {
-            for name in [
-                "openjdk",
-                "openjdk@25",
-                "openjdk@21",
-                "openjdk@17",
-                "openjdk@11",
-            ] {
-                if let Some(jdk) = locate(
-                    &Path::new(prefix).join(name).join("libexec/openjdk.jdk"),
-                    false,
-                ) {
-                    return Some(jdk);
-                }
-            }
-        }
-    }
-    None
-}
-
-pub fn configured(config: &Path) -> Result<Option<Jdk>, String> {
-    match fs::read_to_string(config) {
-        Ok(home) => locate(Path::new(&home), true)
-            .map(Some)
-            .ok_or_else(|| "已选的 JDK 不可用，请重新选取或恢复自动检测".into()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(detect()),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-// Only called with an OS folder picker result, or None for automatic detection.
-pub fn configure(config: &Path, selected: Option<&Path>) -> Result<Option<Jdk>, String> {
-    if let Some(path) = selected {
-        let jdk = locate(path, true)
-            .ok_or("请选择 JDK 11 或更高版本的主目录，需包含 bin/java 和 bin/javac")?;
-        let parent = config.parent().ok_or("无法确定配置目录")?;
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        temp.write_all(jdk.home.to_str().ok_or("JDK 路径无效")?.as_bytes())
-            .map_err(|e| e.to_string())?;
-        temp.persist(config).map_err(|e| e.to_string())?;
-        return Ok(Some(jdk));
-    }
-    if config.is_file() {
-        fs::remove_file(config).map_err(|e| e.to_string())?;
-    }
-    Ok(detect())
-}
 
 #[derive(Debug, Serialize)]
 pub struct Issue {
@@ -197,8 +79,19 @@ fn report(reader: &mut impl Read) -> io::Result<Report> {
     Ok(Report { issues, target })
 }
 
+fn read_releases(reader: &mut impl Read) -> io::Result<Vec<u16>> {
+    let count = number(reader)?;
+    if !(1..=128).contains(&count) {
+        return Err(io::Error::other("无法识别该 JDK 支持的 Java 标准"));
+    }
+    (0..count)
+        .map(|_| u16::try_from(number(reader)?).map_err(io::Error::other))
+        .collect()
+}
+
 struct Process {
     home: PathBuf,
+    releases: Vec<u16>,
     child: Child,
     request: mpsc::Sender<Vec<u8>>,
     reply: mpsc::Receiver<io::Result<Report>>,
@@ -246,7 +139,11 @@ impl Process {
         let (request, rx) = mpsc::channel::<Vec<u8>>();
         let (tx, reply) = mpsc::channel();
         let pid = child.id();
+        let (ready, startup) = mpsc::channel();
         std::thread::spawn(move || {
+            if ready.send(read_releases(&mut output)).is_err() {
+                return;
+            }
             loop {
                 let data = match rx.recv_timeout(Duration::from_secs(120)) {
                     Ok(data) => data,
@@ -271,13 +168,19 @@ impl Process {
                 }
             }
         });
-        Ok(Self {
+        let mut process = Self {
             home: home.to_owned(),
+            releases: Vec::new(),
             child,
             request,
             reply,
             _dir: dir,
-        })
+        };
+        // Own the child before waiting so Drop cleans it up on timeout or malformed output.
+        process.releases = startup
+            .recv_timeout(Duration::from_secs(15))
+            .map_err(io::Error::other)??;
+        Ok(process)
     }
 }
 
@@ -285,13 +188,9 @@ impl Process {
 pub struct Service(Arc<Mutex<Option<Process>>>);
 
 impl Service {
-    pub fn stop(&self) {
-        *self.0.lock().unwrap() = None;
-    }
-
     pub fn analyze(
         &self,
-        home: &Path,
+        jdk: &Profile,
         project: Option<&Path>,
         path: &str,
         text: &str,
@@ -306,10 +205,39 @@ impl Service {
         }
         let mut data = Vec::new();
         data.extend_from_slice(&pos.unwrap_or(u32::MAX).to_be_bytes());
+        data.extend_from_slice(&u32::from(jdk.release.unwrap_or(0)).to_be_bytes());
         for part in [project.and_then(Path::to_str).unwrap_or(""), path, text] {
             data.extend_from_slice(&(part.len() as u32).to_be_bytes());
             data.extend_from_slice(part.as_bytes());
         }
+        self.with_process(&jdk.home, |process| {
+            if jdk
+                .release
+                .is_some_and(|release| !process.releases.contains(&release))
+            {
+                return Err("当前 JDK 已不支持所选标准，请在「Java 语言设置」中重新选择".into());
+            }
+            process
+                .request
+                .send(data)
+                .map_err(|_| "Java 解析器已退出".to_string())?;
+            process
+                .reply
+                .recv_timeout(Duration::from_secs(15))
+                .map_err(|e| format!("Java 解析器未响应：{e}"))?
+                .map_err(|e| format!("Java 解析失败：{e}"))
+        })
+    }
+
+    pub fn releases(&self, home: &Path) -> Result<Vec<u16>, String> {
+        self.with_process(home, |p| Ok(p.releases.clone()))
+    }
+
+    fn with_process<T>(
+        &self,
+        home: &Path,
+        run: impl FnOnce(&Process) -> Result<T, String>,
+    ) -> Result<T, String> {
         let mut slot = self.0.lock().unwrap();
         if slot.as_ref().is_none_or(|p| p.home != home) {
             *slot = Some(
@@ -317,18 +245,7 @@ impl Service {
                     .map_err(|e| format!("无法启动 JDK：{e}"))?,
             );
         }
-        let process = slot.as_ref().unwrap();
-        let result = process
-            .request
-            .send(data)
-            .map_err(|_| "Java 解析器已退出".to_string())
-            .and_then(|_| {
-                process
-                    .reply
-                    .recv_timeout(Duration::from_secs(15))
-                    .map_err(|e| format!("Java 解析器未响应：{e}"))
-            })
-            .and_then(|r| r.map_err(|e| format!("Java 解析失败：{e}")));
+        let result = run(slot.as_ref().unwrap());
         if result.is_err() {
             *slot = None;
         }
@@ -340,27 +257,10 @@ impl Service {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_valid_jdk_selections_replace_the_saved_home() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("Test.jdk/Contents/Home");
-        let bin = home.join("bin");
-        let config = dir.path().join("config/jdk-home");
-        fs::create_dir_all(&bin).unwrap();
-        fs::write(bin.join(JAVA), "").unwrap();
-        assert!(configure(&config, Some(&home)).is_err());
-        fs::write(bin.join(JAVAC), "").unwrap();
-        fs::write(home.join("release"), "JAVA_VERSION=\"1.8.0\"").unwrap();
-        assert!(configure(&config, Some(&home)).is_err());
-        fs::write(home.join("release"), "JAVA_VERSION=\"17.0.10\"").unwrap();
-        configure(&config, Some(&dir.path().join("Test.jdk"))).unwrap();
-        assert!(configure(&config, Some(dir.path())).is_err());
-        let saved = configured(&config).unwrap().unwrap();
-        assert_eq!(saved.home, home);
-        assert!(saved.custom);
-        assert!(!saved.sources);
-        configure(&config, None).unwrap();
-        assert!(!config.exists());
+    use crate::java_settings::{self, JAVAC};
+
+    fn detect() -> Option<Profile> {
+        java_settings::configured(tempfile::tempdir().unwrap().path()).unwrap()
     }
 
     #[test]
@@ -388,6 +288,47 @@ mod tests {
     }
 
     #[test]
+    fn standards_change_apis_and_syntax_without_breaking_source_lookup() {
+        let Some(mut jdk) = detect() else { return };
+        let service = Service::default();
+        let releases = service.releases(&jdk.home).unwrap();
+        assert!(releases.len() > 1);
+        let code = r#"class Test { String s = "ab".repeat(2); }"#;
+        let check = |jdk: &Profile, code: &str| {
+            service
+                .analyze(
+                    jdk,
+                    None,
+                    "Test.java",
+                    code,
+                    code.find("String").map(|i| i as u32),
+                )
+                .unwrap()
+        };
+        assert!(check(&jdk, code).issues.is_empty());
+        if releases.contains(&8) {
+            jdk.release = Some(8);
+            let result = check(&jdk, code);
+            assert_eq!(result.issues.len(), 1);
+            assert!(result.issues[0].message.contains("repeat"));
+            assert!(result
+                .target
+                .unwrap()
+                .path
+                .ends_with("java.base/java/lang/String.java"));
+        }
+        if releases.contains(&11) && releases.contains(&17) {
+            let record = "record Test(int number) {}";
+            jdk.release = Some(11);
+            assert!(!check(&jdk, record).issues.is_empty());
+            jdk.release = Some(17);
+            assert!(check(&jdk, record).issues.is_empty());
+        }
+        jdk.release = None;
+        assert!(check(&jdk, code).issues.is_empty());
+    }
+
+    #[test]
     fn javac_checks_live_utf16_ranges_and_resolves_the_real_library() {
         let Some(jdk) = detect() else {
             eprintln!("No JDK 11+ installed");
@@ -400,7 +341,7 @@ mod tests {
         let scan = |text: &str, pos: Option<usize>| {
             service
                 .analyze(
-                    &jdk.home,
+                    &jdk,
                     None,
                     "tools/Station.java",
                     text,
@@ -422,7 +363,7 @@ mod tests {
             String::from_utf16(&chars[string.from as usize..string.to as usize]).unwrap(),
             "String"
         );
-        if jdk.sources {
+        if jdk.home.join("lib/src.zip").is_file() || jdk.home.join("src.zip").is_file() {
             assert!(string.path.starts_with("jdk:/"));
             assert!(string.text.contains("class String"));
         }
@@ -440,6 +381,5 @@ mod tests {
         assert!(!scan("class Station { String bad(){return 1;} }", None)
             .issues
             .is_empty());
-        service.stop();
     }
 }

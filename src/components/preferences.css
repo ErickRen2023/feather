@@ -400,7 +400,7 @@
 }
 @media (max-width: 760px) {
   .prefs-layout {
-    grid-template-columns: 128px minmax(0, 1fr);
+    grid-template-columns: 140px minmax(0, 1fr);
   }
   .settings-pane {
     padding: 16px;
@@ -451,39 +451,113 @@
   }
 }
 
-.jdk-settings {
-  margin: 0 0 8px 45px;
-  padding: 8px 12px 12px;
-  background: var(--bar);
-  border-radius: 0 0 6px 6px;
-  font-size: 12px;
+.list-pane[hidden] {
+  display: none;
 }
-.jdk-settings small,
-.jdk-settings code {
+.jdk-settings h3 {
+  margin-bottom: 12px;
+}
+.jdk-settings .setting-row {
+  padding: 13px 0;
+}
+.jdk-settings select {
+  width: 46%;
+  text-overflow: ellipsis;
+}
+.jdk-toolbar {
+  margin: 22px 0 9px;
+  font-size: 13px;
+}
+.jdk-toolbar span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.jdk-toolbar .jdk-add,
+.jdk-toolbar .jdk-add:hover:not(:disabled) {
+  background: var(--primary);
+  color: #fff;
+  padding: 0 10px;
+  height: 30px;
+  font-size: 12px;
+  gap: 5px;
+}
+.jdk-toolbar .jdk-add:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.jdk-list {
+  padding: 0;
+  margin: 0;
+}
+.jdk-item {
+  display: flex;
+  align-items: flex-start;
+  border-bottom: 1px solid var(--border);
+  padding: 13px 0;
+}
+.jdk-item:first-child {
+  border-top: 1px solid var(--border);
+}
+.jdk-item .plugin-symbol {
+  margin: 2px 12px 0 0;
+}
+.jdk-details {
+  min-width: 0;
+  flex: 1;
+  padding-right: 7px;
+}
+.jdk-details input {
+  flex: 1;
+  width: 0;
+}
+.jdk-active {
+  background: var(--selected);
+  color: var(--accent);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.jdk-item small,
+.jdk-item code {
   display: block;
   color: var(--muted);
   font-size: 12px;
-  line-height: 1.6;
+  margin-top: 5px;
 }
-.jdk-settings code {
+.jdk-item code {
   user-select: text;
-  overflow-wrap: anywhere;
-  margin-top: 4px;
-  font: 11px/1.6 var(--mono);
-  color: var(--title);
+  font: 11px/1.5 var(--mono);
 }
-.jdk-settings [role='alert'] {
+.jdk-item:not(:has(.jdk-confirm)) code {
+  margin-right: -56px;
+}
+.jdk-confirm {
+  text-align: right;
+}
+.jdk-settings [role='alert'],
+.jdk-confirm button:last-child {
   color: var(--red);
+  font-size: 12px;
 }
-.jdk-settings .prefs-row {
-  flex-wrap: wrap;
+@media (min-width: 611px) and (max-width: 760px) {
+  .prefs-layout nav button {
+    padding: 0 5px;
+    gap: 5px;
+  }
 }
-.jdk-settings button,
-.jdk-toggle {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-}
-.jdk-toggle[aria-expanded='true'] svg {
-  transform: rotate(180deg);
+@media (max-width: 610px) {
+  .jdk-settings .setting-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .jdk-settings select {
+    width: 100%;
+  }
+  .jdk-toolbar,
+  .jdk-item {
+    flex-wrap: wrap;
+  }
+  .jdk-confirm {
+    width: 100%;
+  }
 }

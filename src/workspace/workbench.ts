@@ -835,7 +835,7 @@ export class Workbench {
             const report = await analyzeJava(this.project.nativeId, b.path, b.text, pos)
             if (stale()) return
             if (!report && !hits.length)
-              return this.alert('跳转到 Java 库需要桌面版和本机 JDK，请检查「语言插件 → Java」')
+              return this.alert('跳转到 Java 库需要桌面版和本机 JDK，请检查「Java 语言设置」')
             target = report?.target
           } catch (error) {
             if (stale()) return

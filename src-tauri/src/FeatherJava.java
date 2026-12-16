@@ -30,9 +30,28 @@ class FeatherJava {
         output.write(bytes);
     }
 
+    // SourceVersion includes releases no longer supported by --release. Probe the
+    // compiler once per JVM without compiling any project code or parsing CLI text.
+    static void sendReleases(DataOutputStream output) throws IOException {
+        List<Integer> releases = new ArrayList<>();
+        for (int n = Runtime.version().feature(); n >= 6; n--) {
+            try (StandardJavaFileManager files = COMPILER.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+                COMPILER.getTask(Writer.nullWriter(), files, null,
+                        List.of("-proc:none", "--release", Integer.toString(n)), null, List.of());
+                releases.add(n);
+            } catch (IllegalArgumentException unsupported) {
+                // This compiler cannot target that platform.
+            }
+        }
+        output.writeInt(releases.size());
+        for (int n : releases) output.writeInt(n);
+        output.flush();
+    }
+
     public static void main(String[] args) throws IOException {
         DataInputStream input = new DataInputStream(new BufferedInputStream(System.in));
         DataOutputStream output = new DataOutputStream(System.out);
+        sendReleases(output);
         while (true) {
             int pos;
             try {
@@ -40,10 +59,11 @@ class FeatherJava {
             } catch (EOFException eof) {
                 return;
             }
+            int release = input.readInt();
             String root = read(input), path = read(input), text = read(input);
             ByteArrayOutputStream response = new ByteArrayOutputStream();
             try {
-                analyze(root, path, text, pos, new DataOutputStream(response));
+                analyze(root, path, text, pos, release, new DataOutputStream(response));
                 response.writeTo(output);
             } catch (Exception | StackOverflowError e) {
                 output.writeInt(-1);
@@ -60,7 +80,7 @@ class FeatherJava {
         };
     }
 
-    static void analyze(String root, String path, String text, int pos, DataOutputStream out) throws Exception {
+    static void analyze(String root, String path, String text, int pos, int release, DataOutputStream out) throws Exception {
         JavaFileObject file = source(path, text);
         List<Diagnostic<? extends JavaFileObject>> issues = new ArrayList<>();
         DiagnosticListener<JavaFileObject> listener = d -> {
@@ -71,7 +91,9 @@ class FeatherJava {
             Project project = new Project(root, path);
             files.setLocationFromPaths(StandardLocation.CLASS_PATH, project.binaries);
             files.setLocationFromPaths(StandardLocation.SOURCE_PATH, project.sources);
-            JavacTask task = (JavacTask) COMPILER.getTask(Writer.nullWriter(), files, listener, OPTIONS, null, List.of(file));
+            List<String> options = new ArrayList<>(OPTIONS);
+            if (release != 0) options.addAll(List.of("--release", Integer.toString(release)));
+            JavacTask task = (JavacTask) COMPILER.getTask(Writer.nullWriter(), files, listener, options, null, List.of(file));
             CompilationUnitTree unit = task.parse().iterator().next();
             task.analyze();
             out.writeInt(issues.size());
@@ -89,7 +111,7 @@ class FeatherJava {
                 Element hit = finder.hit;
                 if (hit != null && hit.asType().getKind() != TypeKind.ERROR && trees.getPath(hit) == null
                         && (hit instanceof TypeElement || hit.getEnclosingElement() instanceof TypeElement)) {
-                    if (external(task, project, hit, out)) return;
+                    if (external(task, project, hit, release, out)) return;
                 }
             }
             write(out, "");
@@ -123,17 +145,30 @@ class FeatherJava {
         }
     }
 
-    static boolean external(JavacTask task, Project project, Element hit, DataOutputStream out) throws Exception {
+    static boolean external(JavacTask task, Project project, Element hit, int release, DataOutputStream out) throws Exception {
         TypeElement owner = (TypeElement) (hit instanceof TypeElement ? hit : hit.getEnclosingElement());
         TypeElement top = owner;
         while (top.getEnclosingElement() instanceof TypeElement) top = (TypeElement) top.getEnclosingElement();
         String entry = top.getQualifiedName().toString().replace('.', '/');
         ModuleElement module = task.getElements().getModuleOf(top);
         String archive = null, text = null;
-        if (module != null && !module.isUnnamed()) {
+        String moduleName = module == null || module.isUnnamed() ? null : module.getQualifiedName().toString();
+        // --release 7/8 exposes pre-module symbols, but the installed sources are modular.
+        if (moduleName == null && release > 0 && release < 9) {
+            String pkg = task.getElements().getPackageOf(top).getQualifiedName().toString();
+            for (Module candidate : ModuleLayer.boot().modules()) {
+                if (!candidate.getPackages().contains(pkg)) continue;
+                try (InputStream resource = candidate.getResourceAsStream(entry + ".class")) {
+                    if (resource == null) continue;
+                    moduleName = candidate.getName();
+                    break;
+                }
+            }
+        }
+        if (moduleName != null) {
             Path home = Path.of(System.getProperty("java.home"));
-            String relative = module.getQualifiedName() + "/" + entry + ".java";
-            archive = "jdk:/" + module.getQualifiedName();
+            String relative = moduleName + "/" + entry + ".java";
+            archive = "jdk:/" + moduleName;
             for (String name : List.of("lib/src.zip", "src.zip")) {
                 text = fromZip(home.resolve(name), relative);
                 if (text != null) break;
