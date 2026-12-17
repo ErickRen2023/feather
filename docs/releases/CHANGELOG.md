@@ -2,11 +2,13 @@
 
 **English** · [简体中文](CHANGELOG.zh-CN.md) · [日本語](CHANGELOG.ja.md)
 
-## Unreleased
+## beta-0.0.2 · December 17, 2026
+
+[Download for macOS · Universal ZIP](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.2/Feather-beta-0.0.2-macOS-universal.zip) · [SHA-256](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.2/Feather-beta-0.0.2-macOS-universal.zip.sha256)
 
 ### Interface language
 
-- Feather follows your system language. Choose **English** or **简体中文** in **Editor Settings → General → Interface language**. Menus and editor controls update immediately. Your choice is saved across restarts.
+Feather now supports English and Simplified Chinese throughout the editor, settings, Git tools and macOS menus. Choose **Editor Settings → General → Interface language** to switch languages or follow your system. Your open files, undo history and search query stay in place. Feather remembers your choice when you restart.
 
 ### Editing
 
@@ -24,6 +26,8 @@
 
 - **macOS** — The project picker now lines up with the window controls. Hold ⌘ and scroll over an editor to see the [font size and reset button](../zoom.png) at the bottom center of that pane.
 - **Nimbus** — The desktop app now stores the sample project on disk and carries over earlier edits on first launch. Open the 962-line [WeatherYear.java](../../examples/nimbus/tools/WeatherYear.java) to try sticky class and method headers.
+
+Requires macOS 13 or later on Apple silicon or Intel. Unzip the download and drag `Feather.app` to Applications. This beta is ad hoc signed and has not been notarized by Apple.
 
 ## beta-0.0.1 · December 16, 2026
 
