@@ -1,5 +1,6 @@
 //! Only native discovery and the OS directory picker can register executables.
 //! Webview requests can select an existing home and a supported release number.
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs, io,
@@ -222,7 +223,7 @@ impl Registry {
         self.entries
             .iter_mut()
             .find(|p| p.home == home)
-            .ok_or_else(|| "JDK 不在列表中".into())
+            .ok_or_else(|| tr("java.notListed").into())
     }
 }
 
@@ -230,7 +231,7 @@ pub fn configured(dir: &Path) -> Result<Option<Profile>, String> {
     let registry = Registry::load(dir, false)?;
     let profile = registry.current().cloned();
     if profile.is_none() && registry.active.is_some() {
-        return Err("已选的 JDK 不可用，请在「Java 语言设置」中重新选择".into());
+        return Err(tr("java.reselect").into());
     }
     Ok(profile)
 }
@@ -254,8 +255,7 @@ pub fn configure(
         Request::Scan => registry.scan(),
         Request::Add => {
             if let Some(path) = selected {
-                let home = locate(path)
-                    .ok_or("请选择 JDK 11 或更高版本的主目录，需包含 bin/java 和 bin/javac")?;
+                let home = locate(path).ok_or(tr("java.invalidHome"))?;
                 registry.register(home.clone());
                 registry.active = Some(home);
             }
@@ -263,20 +263,20 @@ pub fn configure(
         Request::Use { home } => {
             if let Some(path) = &home {
                 if inspect(&registry.profile(path)?.home).is_none() {
-                    return Err("该 JDK 已不可用，请检查安装目录".into());
+                    return Err(tr("java.badPath").into());
                 }
             }
             registry.active = home;
         }
         Request::Standard { home, release } => {
             if registry.current().is_none_or(|p| p.home != home) {
-                return Err("当前 JDK 已变更，请重新选择".into());
+                return Err(tr("java.changed").into());
             }
             standard = Some((home, release));
         }
         Request::Rename { home, name } => {
             if name.chars().count() > 64 || name.chars().any(char::is_control) {
-                return Err("JDK 名称无效".into());
+                return Err(tr("java.badName").into());
             }
             registry.profile(&home)?.name = name.trim().into();
         }
@@ -295,7 +295,7 @@ pub fn configure(
     };
     if let Some((home, release)) = standard {
         if release.is_some_and(|r| !releases.contains(&r)) {
-            return Err("当前 JDK 不支持此 Java 标准".into());
+            return Err(tr("java.badLevel").into());
         }
         registry.profile(&home)?.release = release;
     }

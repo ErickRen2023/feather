@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use serde::Serialize;
 use std::{
     collections::hash_map::DefaultHasher,
@@ -57,8 +58,8 @@ pub struct Entry {
 
 fn message(e: io::Error) -> String {
     match e.kind() {
-        io::ErrorKind::AlreadyExists => "文件或文件夹已存在。".into(),
-        io::ErrorKind::PermissionDenied => "没有访问权限。".into(),
+        io::ErrorKind::AlreadyExists => tr("file.existsAny").into(),
+        io::ErrorKind::PermissionDenied => tr("file.denied").into(),
         _ => e.to_string(),
     }
 }
@@ -71,10 +72,10 @@ impl Root {
             let name = path
                 .file_name()
                 .and_then(|s| s.to_str())
-                .ok_or("文件名无效")?;
+                .ok_or(tr("file.invalidName"))?;
             let root = Self {
                 id,
-                path: path.parent().ok_or("路径无效")?.into(),
+                path: path.parent().ok_or(tr("file.invalidPath"))?.into(),
                 single: Some(name.to_owned()),
             };
             root.read(name)?;
@@ -91,7 +92,7 @@ impl Root {
     // Only paths under the user-selected root are accepted, including for new files.
     pub(crate) fn directory(&self) -> Result<&Path, String> {
         if self.single.is_some() {
-            return Err("请打开 Git 仓库根目录".into());
+            return Err(tr("git.rootRequired").into());
         }
         Ok(&self.path)
     }
@@ -100,7 +101,7 @@ impl Root {
             || relative.contains('\\')
             || self.single.as_ref().is_some_and(|s| s != relative)
         {
-            return Err("路径无效".into());
+            return Err(tr("file.invalidPath").into());
         }
         let mut path = self.path.clone();
         for part in relative.split('/') {
@@ -110,11 +111,11 @@ impl Root {
                 || part == ".git"
                 || part.contains(':')
             {
-                return Err("路径无效".into());
+                return Err(tr("file.invalidPath").into());
             }
             path.push(part);
             match path.symlink_metadata() {
-                Ok(meta) if meta.is_symlink() => return Err("不支持符号链接".into()),
+                Ok(meta) if meta.is_symlink() => return Err(tr("file.symlink").into()),
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(message(e)),
                 _ => (),
             }
@@ -130,7 +131,8 @@ impl Root {
                 continue;
             }
             if let Some(contents) = text {
-                std::fs::create_dir_all(path.parent().ok_or("无效路径")?).map_err(message)?;
+                std::fs::create_dir_all(path.parent().ok_or(tr("file.badPath"))?)
+                    .map_err(message)?;
                 self.save(&relative, None, &contents)?;
             } else {
                 std::fs::create_dir_all(path).map_err(message)?;
@@ -229,7 +231,7 @@ impl Root {
     fn read_bytes(&self, relative: &str) -> Result<Vec<u8>, String> {
         let path = self.resolve(relative)?;
         if !path.is_file() {
-            return Err("文件不存在".into());
+            return Err(tr("file.missing").into());
         }
         let mut bytes = Vec::new();
         fs::File::open(path)
@@ -238,7 +240,7 @@ impl Root {
             .read_to_end(&mut bytes)
             .map_err(message)?;
         if bytes.len() as u64 > MAX_FILE {
-            return Err("仅支持 5 MB 以内的文件".into());
+            return Err(tr("file.maxSize").into());
         }
         Ok(bytes)
     }
@@ -253,33 +255,34 @@ impl Root {
         {
             Ok(bytes)
         } else {
-            Err("不支持的预览图片".into())
+            Err(tr("file.invalidImage").into())
         }
     }
 
     pub fn read(&self, relative: &str) -> Result<String, String> {
         let bytes = self.read_bytes(relative)?;
         if bytes.contains(&0) {
-            return Err("无法编辑二进制文件".into());
+            return Err(tr("file.binary").into());
         }
-        String::from_utf8(bytes).map_err(|_| "仅支持 UTF-8 文本文件".into())
+        String::from_utf8(bytes).map_err(|_| tr("file.encoding").into())
     }
 
     pub fn save(&self, relative: &str, original: Option<&str>, text: &str) -> Result<(), String> {
         if text.len() as u64 > MAX_FILE {
-            return Err("文件超过 5 MB".into());
+            return Err(tr("file.overLimit").into());
         }
         let path = self.resolve(relative)?;
-        let mut tmp = NamedTempFile::new_in(path.parent().ok_or("无效路径")?).map_err(message)?;
+        let mut tmp =
+            NamedTempFile::new_in(path.parent().ok_or(tr("file.badPath"))?).map_err(message)?;
         tmp.write_all(text.as_bytes()).map_err(message)?;
         tmp.as_file().sync_all().map_err(message)?;
         if let Some(before) = original {
             if self.read(relative)? != before {
-                return Err("文件已在外部修改，未覆盖。请先复制编辑内容，再重新打开文件。".into());
+                return Err(tr("file.diskConflict").into());
             }
             let permissions = path.metadata().map_err(message)?.permissions();
             if permissions.readonly() {
-                return Err("文件只读".into());
+                return Err(tr("file.readOnly").into());
             }
             tmp.as_file()
                 .set_permissions(permissions)

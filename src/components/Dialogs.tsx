@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Bookmark, ChevronRight, FileSearch, Search, X } from 'lucide-react'
 import { lineInfo } from '../workspace/workbench'
@@ -61,7 +62,7 @@ export function Modal({
         {variant !== 'finder' && (
           <header>
             <strong>{title}</strong>
-            <Tool icon={X} label="关闭" onClick={close} />
+            <Tool icon={X} label={tr('action.close')} onClick={close} />
           </header>
         )}
         {children}
@@ -86,10 +87,10 @@ export function BookmarkNumbers({
   const current = wb.bookmarks.find((m) => m.path === wb.active?.path && m.from === pos)?.digit
   const digit = preview ?? current
   const general = bookmarkDigits.some((n) => keymap[bookmarkAction(n)])
-    ? '悬停查看快捷键'
+    ? tr('bookmark.hover')
     : mac
-      ? '⌘⌥ + 数字跳转'
-      : 'Ctrl+Alt+数字跳转'
+      ? tr('bookmark.jumpMac')
+      : tr('bookmark.jumpOther')
   const shortcut = digit === undefined ? '' : hint(keymap, bookmarkAction(digit))
   useLayoutEffect(() => group.current?.focus({ preventScroll: true }), [])
   return (
@@ -98,7 +99,7 @@ export function BookmarkNumbers({
       className="bookmark-numbers"
       tabIndex={-1}
       role="group"
-      aria-label="数字书签"
+      aria-label={tr('bookmark.numbered')}
       onKeyDown={(e) => {
         if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.nativeEvent.isComposing) return
         const n = bookmarkDigits.find((value) => String(value) === e.key)
@@ -111,9 +112,13 @@ export function BookmarkNumbers({
       onBlur={() => setPreview(undefined)}
     >
       <small>
-        数字书签
+        {tr('bookmark.numbered')}
         <kbd className="truncate">
-          {digit === undefined ? general : shortcut ? shortcut + ' 跳转' : '未设置快捷键'}
+          {digit === undefined
+            ? general
+            : shortcut
+              ? shortcut + ' ' + tr('bookmark.jump')
+              : tr('keymap.unbound')}
         </kbd>
       </small>
       <div>
@@ -121,16 +126,16 @@ export function BookmarkNumbers({
           const owner = wb.bookmarks.find((m) => m.digit === n)
           const selected = n === current
           const title = selected
-            ? '取消编号，保留书签'
+            ? tr('bookmark.unnumber')
             : owner
-              ? '将编号从 ' + owner.path + ':' + owner.line + ' 移到本行'
-              : '设为书签 ' + n
+              ? tr('bookmark.move', { location: owner.path + ':' + owner.line })
+              : tr('bookmark.set', { number: n })
           return (
             <button
               key={n}
               className={owner && !selected ? 'assigned' : ''}
               aria-pressed={selected}
-              aria-label={'数字书签 ' + n}
+              aria-label={tr('bookmark.numbered') + ' ' + n}
               title={title}
               onFocus={() => setPreview(n)}
               onMouseEnter={() => setPreview(n)}
@@ -177,13 +182,13 @@ export function BookmarkPicker({
     rows.current?.children[index]?.scrollIntoView({ block: 'nearest' })
   }, [index, query])
   return (
-    <Modal title="快速跳转书签" close={close} variant="finder">
+    <Modal title={tr('bookmark.quick')} close={close} variant="finder">
       <div className="find-input">
         <Bookmark size={18} />
         <input
           autoFocus
-          aria-label="查找书签"
-          placeholder="按编号（如 #1）、文件、行号或代码查找书签"
+          aria-label={tr('bookmark.find')}
+          placeholder={tr('bookmark.hint')}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value)
@@ -215,14 +220,14 @@ export function BookmarkPicker({
             <span className="truncate" title={mark.path}>
               {fileName(mark.path)}:{mark.line}
             </span>
-            <small className="truncate">{text || '空行'}</small>
+            <small className="truncate">{text || tr('bookmark.emptyLine')}</small>
             <div className="spacer" />
             {mark.digit !== undefined && <kbd>{hint(keymap, bookmarkAction(mark.digit))}</kbd>}
             {i === index && <ChevronRight size={15} />}
           </button>
         ))}
         {!list.length && (
-          <div className="no-match">{query ? '未找到匹配的书签' : '右键点击行号可添加书签'}</div>
+          <div className="no-match">{query ? tr('bookmark.noResults') : tr('bookmark.help')}</div>
         )}
       </div>
     </Modal>
@@ -270,13 +275,13 @@ export function Finder({ wb, close }: { wb: Workbench; close: () => void }) {
     results.current?.children[index]?.scrollIntoView({ block: 'nearest' })
   }, [index, query])
   return (
-    <Modal title="快速查找" variant="finder" close={close}>
+    <Modal title={tr('nav.quick')} variant="finder" close={close}>
       <div className="find-input">
         <Search size={19} />
         <input
           autoFocus
-          aria-label="查找文件或符号"
-          placeholder="输入文件名或 @符号"
+          aria-label={tr('nav.find')}
+          placeholder={tr('nav.placeholder')}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value)
@@ -298,7 +303,7 @@ export function Finder({ wb, close }: { wb: Workbench; close: () => void }) {
         <kbd>esc</kbd>
       </div>
       <div className="find-tabs">
-        {['文件', '符号'].map((label, i) => (
+        {[tr('file.file'), tr('nav.symbol')].map((label, i) => (
           <button
             key={label}
             className={Number(bySymbol) === i ? 'selected' : ''}
@@ -330,7 +335,7 @@ export function Finder({ wb, close }: { wb: Workbench; close: () => void }) {
         {!list.length && (
           <div className="no-match">
             <FileSearch size={20} />
-            未找到匹配项
+            {tr('search.empty')}
           </div>
         )}
       </div>
@@ -352,9 +357,8 @@ export function NewItem({
   const [name, setName] = useState(''),
     [error, setError] = useState(''),
     [saving, setSaving] = useState(false)
-  const label = folder ? '文件夹' : '文件'
   return (
-    <Modal title={'新建' + label} close={close}>
+    <Modal title={folder ? tr('file.newFolder') : tr('file.new')} close={close}>
       <form
         onSubmit={async (e) => {
           e.preventDefault()
@@ -372,18 +376,18 @@ export function NewItem({
         <small>{[wb.project.name, path].filter(Boolean).join(' / ')}</small>
         <input
           autoFocus
-          aria-label={label + '名'}
-          placeholder={folder ? '文件夹名称' : '文件名，如 hello.py'}
+          aria-label={folder ? tr('file.folderNameLabel') : tr('file.name')}
+          placeholder={folder ? tr('file.folderName') : tr('file.nameHint')}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
         {error && <p className="error">{error}</p>}
         <footer>
           <button type="button" onClick={close}>
-            取消
+            {tr('action.cancel')}
           </button>
           <button disabled={!name.trim() || saving} className="primary">
-            创建
+            {tr('action.create')}
           </button>
         </footer>
       </form>

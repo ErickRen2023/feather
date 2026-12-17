@@ -1,9 +1,10 @@
+import type { Message } from '../i18n'
 import { ext, family, fileName, type Location } from './model'
 import type { ProjectIndex } from './indexer'
 import type { ScriptService } from './typescript'
 
 export type RelatedScope = 'all' | 'symbols' | 'files'
-export type RelatedHit = Location & { relation?: string }
+export type RelatedHit = Location & { relation?: Message }
 function stem(path: string) {
   return fileName(path)
     .replace(/\.[^.]+$/, '')
@@ -23,7 +24,7 @@ export function relatedLocations(
 ) {
   const hits: RelatedHit[] = []
   const seen = new Set<string>()
-  function add(hit: Location, relation: string) {
+  function add(hit: Location, relation: Message) {
     if (hit.path === path && hit.from <= pos && pos <= hit.to) return
     const key = hit.path + ':' + hit.from
     if (seen.has(key)) return
@@ -32,20 +33,20 @@ export function relatedLocations(
   }
   if (scope !== 'files') {
     const defs = ts ? ts.locations(path, pos, false) : index.definitions(path, pos)
-    for (const d of defs) add(d, '定义')
+    for (const d of defs) add(d, 'related.definition')
     if (ts) {
-      for (const d of ts.implementations(path, pos)) add(d, '实现')
+      for (const d of ts.implementations(path, pos)) add(d, 'related.implementation')
     } else {
       const token = index.token(path, pos)
       if (token)
         for (const file of index.related(path)) {
           for (const s of file.symbols)
             if (s.name === token.name && (s.kind === 'function' || s.kind === 'class'))
-              add(s, '同名声明')
+              add(s, 'related.sameName')
         }
     }
     const refs = ts ? ts.locations(path, pos, true) : index.references(path, pos)
-    for (const r of refs) add(r, testFile(r.path) ? '测试' : '引用')
+    for (const r of refs) add(r, testFile(r.path) ? 'related.test' : 'nav.references')
   }
   if (scope !== 'symbols') {
     const name = stem(path)
@@ -57,12 +58,12 @@ export function relatedLocations(
         /^(js|css|less|scss|html|vue|svelte)$/.test(family(file))
       if (!pair && !component) continue
       const relation = testFile(file)
-        ? '测试'
+        ? 'related.test'
         : testFile(path)
-          ? '源文件'
+          ? 'related.source'
           : /^(h|hpp|hh|hxx)$/.test(ext(file))
-            ? '头文件'
-            : '关联文件'
+            ? 'related.header'
+            : 'related.file'
       add({ path: file, from: 0, to: 0 }, relation)
     }
   }

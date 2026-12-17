@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { Text } from '@codemirror/state'
 import { CornerDownLeft, PanelBottomOpen, X } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -36,9 +37,14 @@ export function NavigationPopup({ wb, list }: Props) {
   const options = useRef<HTMLDivElement>(null)
   const [selected, select] = useState(0)
   const rows = useMemo(() => previews(list.hits, wb.documents), [list, wb])
-  const count =
-    rows.length +
-    (list.kind === 'references' ? ' 处引用' : list.kind === 'related' ? ' 处相关代码' : ' 个定义')
+  const count = tr(
+    list.kind === 'references'
+      ? 'nav.referenceCount'
+      : list.kind === 'related'
+        ? 'nav.relatedCount'
+        : 'nav.definitionCount',
+    { count: rows.length },
+  )
   const open = (hit: Location) => void wb.open(hit.path, hit)
   useLayoutEffect(() => {
     const view = wb.editor
@@ -81,12 +87,12 @@ export function NavigationPopup({ wb, list }: Props) {
         <div className="spacer" />
         <button className="navigation-pin" onClick={() => wb.pinCandidates()}>
           <PanelBottomOpen size={14} />
-          在引用栏展示
+          {tr('nav.show')}
         </button>
         <Tool
           icon={X}
           size={15}
-          label="关闭候选框"
+          label={tr('nav.close')}
           onClick={() => {
             wb.dismissCandidates()
             wb.editor?.focus()
@@ -129,7 +135,7 @@ export function NavigationPopup({ wb, list }: Props) {
             <FileIcon path={hit.path} />
             <span className="navigation-info">
               <span>
-                {hit.relation && <small className="relation">{hit.relation}</small>}
+                {hit.relation && <small className="relation">{tr(hit.relation)}</small>}
                 <span className="truncate">{fileName(hit.path)}</span>
                 <small>
                   {number}:{column}

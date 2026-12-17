@@ -1,3 +1,4 @@
+import { tr, locales, languagePreference } from '../i18n'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { EditorState } from '@codemirror/state'
 import {
@@ -36,15 +37,15 @@ import { CodePreview, type PreviewDraft } from './CodePreview'
 
 type Props = { settings: Settings; change: (patch: Partial<Settings>) => void }
 const pages = {
-  general: ['常规', Settings2],
-  font: ['字体', CaseSensitive],
-  colors: ['配色方案', Palette],
-  plugins: ['语言插件', Blocks],
-  java: ['Java 语言设置', Coffee],
-  keymap: ['快捷键', Keyboard],
+  general: ['settings.general', Settings2],
+  font: ['settings.font', CaseSensitive],
+  colors: ['settings.colors', Palette],
+  plugins: ['settings.plugins', Blocks],
+  java: ['java.settings', Coffee],
+  keymap: ['keymap.title', Keyboard],
 } as const
 type Page = keyof typeof pages
-const enableJavaHint = '请先在「语言插件」中启用 Java'
+const enableJavaHint = 'settings.enableJava'
 
 function Toggle({ checked, label, toggle }: { checked: boolean; label: string; toggle: () => void }) {
   return (
@@ -62,15 +63,30 @@ function Toggle({ checked, label, toggle }: { checked: boolean; label: string; t
 function General({ settings: s, change }: Props) {
   return (
     <>
-      <h3>常规</h3>
-      <h4>编辑</h4>
+      <h3>{tr('settings.general')}</h3>
+      <label className="setting-row">
+        {tr('settings.language')}
+        <select
+          aria-label={tr('settings.language')}
+          value={s.language}
+          onChange={(event) => change({ language: languagePreference(event.target.value) })}
+        >
+          <option value="system">{tr('settings.system')}</option>
+          {Object.entries(locales).map(([id, name]) => (
+            <option key={id} value={id} lang={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <h4>{tr('settings.editing')}</h4>
       {(
         [
-          ['autoSave', '自动保存', '停止输入 0.5 秒后保存，切换文件时立即保存'],
-          ['suggest', '输入时自动补全', '根据当前语言和项目符号显示候选项'],
-          ['wrap', '自动换行', '长行在编辑器边缘折行显示'],
-          ['sticky', '类与方法吸顶', '滚动时固定外层声明，点击可返回定义'],
-          ['minimap', '显示代码缩略图', '在编辑区右侧预览整个文件'],
+          ['autoSave', tr('settings.autosave'), tr('settings.autosaveHint')],
+          ['suggest', tr('settings.completion'), tr('settings.completionHint')],
+          ['wrap', tr('settings.wrap'), tr('settings.wrapHint')],
+          ['sticky', tr('settings.sticky'), tr('settings.stickyHint')],
+          ['minimap', tr('settings.minimap'), tr('settings.minimapHint')],
         ] as const
       ).map(([key, title, detail]) => (
         <div className="setting-row" key={key}>
@@ -81,60 +97,63 @@ function General({ settings: s, change }: Props) {
           <Toggle label={title} checked={s[key]} toggle={() => change({ [key]: !s[key] })} />
         </div>
       ))}
-      <h4>代码导航</h4>
+      <h4>{tr('settings.navigation')}</h4>
       <div className="setting-row">
         <div>
-          记录光标位置<small>返回和前进可定位到同一个文件中的行与列</small>
+          {tr('settings.track')}
+          <small>{tr('settings.trackHint')}</small>
         </div>
         <Toggle
-          label="记录光标位置"
+          label={tr('settings.track')}
           checked={s.trackCaret}
           toggle={() => change({ trackCaret: !s.trackCaret })}
         />
       </div>
       <div className="setting-row">
         <div>
-          显示返回和前进按钮<small>在搜索框左侧显示导航箭头</small>
+          {tr('settings.arrows')}
+          <small>{tr('settings.arrowsHint')}</small>
         </div>
         <Toggle
-          label="显示返回和前进按钮"
+          label={tr('settings.arrows')}
           checked={s.navigationButtons}
           toggle={() => change({ navigationButtons: !s.navigationButtons })}
         />
       </div>
       <label className="setting-row">
-        跳转到相关代码
+        {tr('nav.goRelated')}
         <select
-          aria-label="跳转到相关代码"
+          aria-label={tr('nav.goRelated')}
           value={s.relatedScope}
           onChange={(e) => change({ relatedScope: e.target.value as Settings['relatedScope'] })}
         >
-          <option value="all">符号和关联文件</option>
-          <option value="symbols">定义、实现与引用</option>
-          <option value="files">同名源文件与测试</option>
+          <option value="all">{tr('settings.related')}</option>
+          <option value="symbols">{tr('settings.definitions')}</option>
+          <option value="files">{tr('settings.tests')}</option>
         </select>
       </label>
       <div className="setting-row">
         <div>
-          始终预览相关代码<small>只有一处匹配时也显示候选框</small>
+          {tr('settings.popup')}
+          <small>{tr('settings.popupHint')}</small>
         </div>
         <Toggle
-          label="始终预览相关代码"
+          label={tr('settings.popup')}
           checked={s.previewRelated}
           toggle={() => change({ previewRelated: !s.previewRelated })}
         />
       </div>
-      <h4>代码样式</h4>
+      <h4>{tr('settings.style')}</h4>
       <label className="setting-row">
-        缩进宽度
+        {tr('settings.indent')}
         <select
-          aria-label="缩进宽度"
+          aria-label={tr('settings.indent')}
           value={s.indent}
           onChange={(e) => change({ indent: Number(e.target.value) })}
         >
           {[2, 4, 8].map((n) => (
             <option key={n} value={n}>
-              {n} 个空格
+              {tr('settings.spaces', { count: n })}
             </option>
           ))}
         </select>
@@ -183,18 +202,18 @@ function Fonts({ settings: s, change, draft }: Props & { draft: PreviewDraft }) 
   return (
     <div className="font-settings">
       <div className="prefs-row">
-        <h3>字体</h3>
+        <h3>{tr('settings.font')}</h3>
         <div className="spacer" />
         <button className="prefs-link" onClick={reset}>
           <RotateCcw size={14} />
-          恢复默认
+          {tr('action.reset')}
         </button>
       </div>
-      <p>可以输入任意已安装字体的名称。找不到时将使用 JetBrains Mono。</p>
+      <p>{tr('font.hint')}</p>
       <label className="setting-row">
-        编辑器字体
+        {tr('font.family')}
         <input
-          aria-label="编辑器字体"
+          aria-label={tr('font.family')}
           className="font-choice"
           list="font-names"
           value={s.fontFamily}
@@ -211,23 +230,23 @@ function Fonts({ settings: s, change, draft }: Props & { draft: PreviewDraft }) 
       </label>
       <div className="setting-row">
         <div>
-          字体大小
+          {tr('font.size')}
           <small>8–48 px</small>
         </div>
         <div className="prefs-row">
           {s.zoomFont !== undefined && (
             <button className="prefs-link" onClick={() => change({ zoomFont: undefined })}>
-              当前 {s.zoomFont} px · 恢复到 {s.font} px
+              {tr('font.current', { current: s.zoomFont, size: s.font })}
             </button>
           )}
           <Tool
             icon={Minus}
-            label="减小字号"
+            label={tr('font.decrease')}
             disabled={s.font <= 8}
             onClick={() => update(s.font - 1)}
           />
           <input
-            aria-label="字体大小"
+            aria-label={tr('font.size')}
             type="number"
             min="8"
             max="48"
@@ -246,7 +265,7 @@ function Fonts({ settings: s, change, draft }: Props & { draft: PreviewDraft }) 
           <span>px</span>
           <Tool
             icon={Plus}
-            label="增大字号"
+            label={tr('font.increase')}
             disabled={s.font >= 48}
             onClick={() => update(s.font + 1)}
           />
@@ -254,23 +273,29 @@ function Fonts({ settings: s, change, draft }: Props & { draft: PreviewDraft }) 
       </div>
       <div className="setting-row">
         <div>
-          滚轮调整字号
-          <small>{wheelKeys || '可在「快捷键」中绑定滚轮操作'}</small>
+          {tr('font.wheel')}
+          <small>{wheelKeys || tr('font.wheelHint')}</small>
         </div>
         <Toggle
-          label="滚轮调整字号"
+          label={tr('font.wheel')}
           checked={s.wheelZoom}
           toggle={() => change({ wheelZoom: !s.wheelZoom })}
         />
       </div>
       <label className="setting-row">
-        字重
+        {tr('font.weight')}
         <select
-          aria-label="字重"
+          aria-label={tr('font.weight')}
           value={s.fontWeight}
           onChange={(e) => change({ fontWeight: Number(e.target.value) })}
         >
-          {['细体', '常规', '中等', '半粗', '粗体'].map((label, i) => (
+          {[
+            tr('font.light'),
+            tr('settings.regular'),
+            tr('font.medium'),
+            tr('font.semibold'),
+            tr('font.bold'),
+          ].map((label, i) => (
             <option key={label} value={300 + 100 * i}>
               {label}
             </option>
@@ -278,14 +303,14 @@ function Fonts({ settings: s, change, draft }: Props & { draft: PreviewDraft }) 
         </select>
       </label>
       <div className="setting-row">
-        <label htmlFor="font-line-height">行距</label>
+        <label htmlFor="font-line-height">{tr('font.spacing')}</label>
         <div className="prefs-row line-height-controls">
           <input
-            aria-label="调整行距"
+            aria-label={tr('font.adjustSpacing')}
             type="range"
             {...lineHeightRange}
             value={s.lineHeight}
-            aria-valuetext={s.lineHeight + ' 倍'}
+            aria-valuetext={s.lineHeight + ' ' + tr('font.multiplier')}
             onChange={(e) => {
               setLineDraft(undefined)
               updateSpacing(e.target.valueAsNumber)
@@ -293,7 +318,7 @@ function Fonts({ settings: s, change, draft }: Props & { draft: PreviewDraft }) 
           />
           <input
             id="font-line-height"
-            aria-label="行距"
+            aria-label={tr('font.spacing')}
             type="number"
             inputMode="decimal"
             {...lineHeightRange}
@@ -312,13 +337,13 @@ function Fonts({ settings: s, change, draft }: Props & { draft: PreviewDraft }) 
               if (e.key === 'Enter') e.currentTarget.blur()
             }}
           />
-          <span>倍</span>
+          <span>{tr('font.multiplier')}</span>
         </div>
       </div>
       <div className="setting-row">
-        字体连字
+        {tr('font.ligatures')}
         <Toggle
-          label="字体连字"
+          label={tr('font.ligatures')}
           checked={s.ligatures}
           toggle={() => change({ ligatures: !s.ligatures })}
         />
@@ -330,43 +355,43 @@ function Fonts({ settings: s, change, draft }: Props & { draft: PreviewDraft }) 
 
 const colors = [
   [
-    '编辑器',
+    'color.editor',
     [
-      ['editor', '背景'],
-      ['tok-variable', '默认文本'],
-      ['line', '当前行'],
-      ['numbers', '行号'],
-      ['selection', '选区'],
-      ['caret', '光标'],
-      ['guide', '缩进线'],
-      ['blue', '链接'],
+      ['editor', 'color.background'],
+      ['tok-variable', 'color.text'],
+      ['line', 'color.line'],
+      ['numbers', 'color.numbers'],
+      ['selection', 'color.selection'],
+      ['caret', 'color.cursor'],
+      ['guide', 'color.guides'],
+      ['blue', 'color.links'],
     ],
   ],
   [
-    '语法高亮',
+    'color.syntax',
     [
-      ['tok-keyword', '关键字'],
-      ['tok-function', '函数'],
-      ['tok-type', '类型'],
-      ['tok-property', '属性'],
-      ['tok-string', '字符串'],
-      ['tok-number', '数字'],
-      ['tok-comment', '注释'],
-      ['tok-punctuation', '标点'],
-      ['tok-heading', '标题'],
+      ['tok-keyword', 'color.keywords'],
+      ['tok-function', 'color.functions'],
+      ['tok-type', 'color.types'],
+      ['tok-property', 'color.properties'],
+      ['tok-string', 'color.strings'],
+      ['tok-number', 'color.digits'],
+      ['tok-comment', 'color.comments'],
+      ['tok-punctuation', 'color.punctuation'],
+      ['tok-heading', 'color.heading'],
     ],
   ],
   [
-    '界面',
+    'color.interface',
     [
-      ['accent', '强调色'],
-      ['selected', '选中项'],
-      ['chrome', '工具栏'],
-      ['sidebar', '侧栏'],
-      ['fg', '界面文字'],
-      ['title', '标题文字'],
-      ['bar', '标签栏'],
-      ['border', '分隔线'],
+      ['accent', 'color.accent'],
+      ['selected', 'color.selected'],
+      ['chrome', 'color.toolbar'],
+      ['sidebar', 'color.sidebar'],
+      ['fg', 'color.uiText'],
+      ['title', 'color.title'],
+      ['bar', 'color.tabs'],
+      ['border', 'color.border'],
     ],
   ],
 ] as const
@@ -387,13 +412,13 @@ function ColorField({
     <div className="color-entry">
       <input
         type="color"
-        aria-label={name + '取色'}
+        aria-label={tr('color.pick', { name })}
         value={value}
         onChange={(e) => set(e.target.value)}
       />
       <span>{name}</span>
       <input
-        aria-label={name + '颜色'}
+        aria-label={tr('color.value', { name })}
         type="text"
         spellCheck={false}
         maxLength={7}
@@ -410,7 +435,7 @@ function ColorField({
       />
       <Tool
         icon={RotateCcw}
-        label={'恢复' + name + '颜色'}
+        label={tr('color.reset', { name })}
         disabled={!custom}
         onClick={() => set()}
         size={13}
@@ -468,24 +493,24 @@ function Colors({ settings: s, change, draft }: Props & { draft: PreviewDraft })
     <>
       <div ref={probe} className="app palette-probe" aria-hidden="true" data-theme={base} />
       <div className="prefs-row">
-        <h3>配色方案</h3>
+        <h3>{tr('settings.colors')}</h3>
         <div className="spacer" />
         <button className="prefs-link" onClick={() => setName('')}>
           <Copy size={14} />
-          另存为…
+          {tr('scheme.saveAs')}
         </button>
         <button className="prefs-link" disabled={!Object.keys(palette).length} onClick={() => reset()}>
           <RotateCcw size={14} />
-          还原配色
+          {tr('scheme.reset')}
         </button>
-        {current && <Tool label="删除自定义方案" icon={Trash2} onClick={() => reset(true)} />}
+        {current && <Tool label={tr('scheme.delete')} icon={Trash2} onClick={() => reset(true)} />}
       </div>
       {name !== null && (
         <div className="prefs-row new-scheme">
           <input
             autoFocus
-            aria-label="方案名称"
-            placeholder="新方案名称"
+            aria-label={tr('scheme.name')}
+            placeholder={tr('scheme.newName')}
             maxLength={26}
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -493,9 +518,9 @@ function Colors({ settings: s, change, draft }: Props & { draft: PreviewDraft })
               if (e.key === 'Enter') copy()
             }}
           />
-          <button onClick={() => setName(null)}>取消</button>
+          <button onClick={() => setName(null)}>{tr('action.cancel')}</button>
           <button className="prefs-link" disabled={duplicate || !name.trim()} onClick={copy}>
-            {duplicate ? '名称已使用' : '创建方案'}
+            {duplicate ? tr('scheme.used') : tr('scheme.create')}
           </button>
         </div>
       )}
@@ -525,12 +550,12 @@ function Colors({ settings: s, change, draft }: Props & { draft: PreviewDraft })
       <CodePreview settings={s} draft={draft} />
       {colors.map(([group, items]) => (
         <div key={group}>
-          <h4>{group}</h4>
+          <h4>{tr(group)}</h4>
           <div className="palette-grid">
             {items.map(([id, label]) => (
               <ColorField
                 key={id}
-                name={label}
+                name={tr(label)}
                 custom={!!palette[id]}
                 value={palette[id] ?? defaults[id] ?? '#000000'}
                 set={(value) => {
@@ -548,17 +573,17 @@ function Colors({ settings: s, change, draft }: Props & { draft: PreviewDraft })
   )
 }
 
-const engineLabels = { typescript: 'TypeScript 语言服务', index: '语法树与符号索引', syntax: '语法高亮' }
+const engineLabels = { typescript: 'plugin.ts', index: 'plugin.tree', syntax: 'color.syntax' } as const
 function Plugins({ settings: s, change, openJava }: Props & { openJava: () => void }) {
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState('全部')
+  const [filter, setFilter] = useState('filter.all')
   const disabled = s.disabledPlugins
   const list = plugins.filter(
     (plugin) =>
-      (filter === '全部' || disabled.includes(plugin.id) === (filter === '已停用')) &&
+      (filter === 'filter.all' || disabled.includes(plugin.id) === (filter === 'plugin.disabled')) &&
       [
         plugin.id,
-        plugin.id === 'Java' ? 'JDK Java 解析器 Java 语言设置' : '',
+        plugin.id === 'Java' ? ['JDK', tr('plugin.java'), tr('java.settings')].join(' ') : '',
         ...plugin.extensions.map((ext) => '.' + ext),
       ]
         .join(' ')
@@ -568,33 +593,39 @@ function Plugins({ settings: s, change, openJava }: Props & { openJava: () => vo
   return (
     <>
       <div className="prefs-row">
-        <h3>语言插件</h3>
+        <h3>{tr('settings.plugins')}</h3>
         <div className="spacer" />
         <small>
-          已启用 {plugins.length - disabled.length} / {plugins.length}
+          {tr('plugin.enabled')} {plugins.length - disabled.length} / {plugins.length}
         </small>
         <button
           className="prefs-link"
-          title="对所有语言插件生效，包括未显示的插件"
+          title={tr('plugin.allHint')}
           onClick={() => change({ disabledPlugins: disabled.length ? [] : plugins.map((p) => p.id) })}
         >
-          {disabled.length ? '全部开启' : '全部关闭'}
+          {disabled.length ? tr('plugin.enableAll') : tr('plugin.disableAll')}
         </button>
       </div>
-      <p>按需加载。停用后，对应文件可继续按纯文本编辑和保存。</p>
+      <p>{tr('plugin.hint')}</p>
       <div className="prefs-row">
         <label className="prefs-field">
           <Search size={15} />
           <input
-            aria-label="搜索语言插件"
-            placeholder="搜索语言或扩展名"
+            aria-label={tr('plugin.search')}
+            placeholder={tr('plugin.placeholder')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
-        <select aria-label="筛选插件" value={filter} onChange={(e) => setFilter(e.target.value)}>
-          {['全部', '已启用', '已停用'].map((t) => (
-            <option key={t}>{t}</option>
+        <select
+          aria-label={tr('plugin.filter')}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        >
+          {(['filter.all', 'plugin.enabled', 'plugin.disabled'] as const).map((t) => (
+            <option key={t} value={t}>
+              {tr(t)}
+            </option>
           ))}
         </select>
       </div>
@@ -613,7 +644,7 @@ function Plugins({ settings: s, change, openJava }: Props & { openJava: () => vo
               <div className="truncate">
                 {id}
                 <small className="truncate">
-                  {id === 'Java' ? 'Java 解析器' : engineLabels[engine]}
+                  {id === 'Java' ? tr('plugin.java') : tr(engineLabels[engine])}
                   {extensions.length > 0 && ' · ' + extensions.map((ext) => '.' + ext).join('  ')}
                 </small>
               </div>
@@ -621,10 +652,10 @@ function Plugins({ settings: s, change, openJava }: Props & { openJava: () => vo
                 <button
                   className="prefs-link"
                   disabled={off}
-                  title={off ? enableJavaHint : undefined}
+                  title={off ? tr(enableJavaHint) : undefined}
                   onClick={openJava}
                 >
-                  前往 Java 语言设置 <ChevronRight size={14} />
+                  {tr('plugin.javaLink')} <ChevronRight size={14} />
                 </button>
               )}
               <Toggle
@@ -639,7 +670,7 @@ function Plugins({ settings: s, change, openJava }: Props & { openJava: () => vo
             </div>
           )
         })}
-        {!list.length && <p>没有符合条件的语言插件</p>}
+        {!list.length && <p>{tr('plugin.empty')}</p>}
       </div>
     </>
   )
@@ -666,18 +697,18 @@ export function Preferences({
         className={page === id ? 'selected' : ''}
         aria-pressed={page === id}
         disabled={disabled}
-        title={disabled ? enableJavaHint : undefined}
+        title={disabled ? tr(enableJavaHint) : undefined}
         onClick={() => select(id)}
       >
         <Icon size={16} />
-        {label}
+        {tr(label)}
       </button>
     )
   }
   return (
-    <Modal title="编辑器设置" close={close} variant="prefs">
+    <Modal title={tr('settings.title')} close={close} variant="prefs">
       <div className="prefs-layout">
-        <nav aria-label="设置分类">
+        <nav aria-label={tr('settings.categories')}>
           {navItem('general')}
           {navItem('font')}
           {navItem('colors')}
@@ -689,7 +720,7 @@ export function Preferences({
             onClick={() => setExpanded(!expanded)}
           >
             <Languages size={16} />
-            语言支持
+            {tr('settings.languages')}
             <ChevronDown size={14} />
           </button>
           <div id="language-pages" role="group" aria-labelledby="language-support" hidden={!expanded}>

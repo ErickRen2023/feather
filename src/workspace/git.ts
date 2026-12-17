@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import type { Storage } from './storage'
 import { fileName } from '../language/model'
 export type Change = { path: string; x: string; y: string; conflict: boolean }
@@ -33,14 +34,14 @@ export const staged = (c: Change) => !c.conflict && c.x !== ' ' && c.x !== '?'
 export const working = (c: Change) => !c.conflict && c.y !== ' '
 export const changeLabel = (c: Change) =>
   c.conflict
-    ? '冲突'
+    ? tr('git.conflicts')
     : c.x === '?'
-      ? '未跟踪'
+      ? tr('git.untracked')
       : c.y === 'D' || c.x === 'D'
-        ? '删除'
+        ? tr('git.deleted')
         : c.x === 'A'
-          ? '新增'
-          : '修改'
+          ? tr('git.added')
+          : tr('git.modified')
 
 export class GitSession {
   status?: GitStatus
@@ -81,13 +82,13 @@ export class GitSession {
     try {
       localStorage.setItem(this.key, mode)
     } catch {
-      this.alert('无法保存自动操作偏好，设置仅本次生效')
+      this.alert(tr('git.preference'))
     }
     this.mode = mode
     this.notify()
   }
   async request<T>(request: GitRequest): Promise<T> {
-    if (!this.project.git) throw Error('请用桌面版打开 Git 仓库根目录')
+    if (!this.project.git) throw Error(tr('git.openRoot'))
     return this.project.git(request) as Promise<T>
   }
   async refresh() {
@@ -125,7 +126,7 @@ export class GitSession {
         : undefined
     this.pending = this.request<string>({ kind: 'auto', files, message })
       .then(async (hash) => {
-        if (hash) this.message = '已自动提交 ' + hash.slice(0, 8)
+        if (hash) this.message = tr('git.autoCommitted') + ' ' + hash.slice(0, 8)
         await this.refresh()
       })
       .catch((err) => this.alert('Git · ' + String(err)))

@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { fileName, parent } from '../language/model'
 
@@ -86,7 +87,7 @@ export function exampleStorage(): Storage {
     list: async () => list(),
     async read(path) {
       const text = files.get(path)
-      if (text == null) throw Error('文件不存在')
+      if (text == null) throw Error(tr('file.missing'))
       return text
     },
     async write(path, text) {
@@ -140,11 +141,11 @@ export async function download(path: string, text: string) {
 }
 
 async function readWebFile(file: File) {
-  if (file.size > MAX_SIZE) throw Error('仅支持 5 MB 以内的文件')
+  if (file.size > MAX_SIZE) throw Error(tr('file.maxSize'))
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
     await file.arrayBuffer(),
   )
-  if (text.includes('\0')) throw Error('无法编辑二进制文件')
+  if (text.includes('\0')) throw Error(tr('file.binary'))
   return text
 }
 
@@ -190,11 +191,10 @@ async function chooseBrowser(single: boolean): Promise<Storage> {
         const existing = await dir.getFileHandle(fileName(path)).catch((e) => {
           if (e.name !== 'NotFoundError') throw e
         })
-        if (existing) throw Error('文件已存在')
+        if (existing) throw Error(tr('file.exists'))
         handle = await dir.getFileHandle(fileName(path), { create: true })
         handles.set(path, handle)
-      } else if ((await read(path)) !== original)
-        throw Error('文件在外部发生变化，未覆盖。请复制编辑内容后重新打开。')
+      } else if ((await read(path)) !== original) throw Error(tr('file.changed'))
       const stream = await handle!.createWritable()
       await stream.write(text)
       await stream.close()
@@ -237,7 +237,7 @@ function importFiles(single: boolean): Promise<Storage | null> {
           list,
           async readImage(path) {
             const file = files.get(path)
-            if (!(file instanceof File)) throw Error('图片不存在')
+            if (!(file instanceof File)) throw Error(tr('file.imageMissing'))
             return file
           },
           async read(path) {

@@ -152,6 +152,7 @@
   font-weight: 550;
 }
 .git-summary small {
+  white-space: nowrap;
   font-weight: 400;
 }
 .git-files,
@@ -412,6 +413,10 @@
 @media (max-width: 950px) {
   .overlay.git {
     padding: 5px;
+  }
+  .git-summary {
+    gap: 3px;
+    padding-inline: 8px;
   }
   .git-tools {
     padding: 4px;

@@ -1,3 +1,4 @@
+import { tr, type Message } from '../i18n'
 import { bookmarkDigits, type BookmarkDigit } from '../workspace/bookmarks'
 
 // A shortcut is one stroke or two consecutive strokes. A command can have
@@ -6,86 +7,89 @@ export type Shortcut = [string] | [string, string]
 const mac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 const main = mac ? 'Meta+' : 'Ctrl+'
 const key = (code: string) => main + code
-const command = (name: string, ...strokes: string[]) => ({
-  name,
+const command = (message: Message, ...strokes: string[]) => ({
+  get name() {
+    return tr(message)
+  },
   defaults: strokes.map((stroke): Shortcut => [stroke]),
 })
 export const bookmarkAction = (digit: BookmarkDigit) => `bookmark${digit}` as const
 const numberedBookmarks = Object.fromEntries(
   bookmarkDigits.map((digit) => [
     bookmarkAction(digit),
-    { ...command('跳转到书签 ' + digit, key('Alt+Digit' + digit)), digit },
+    {
+      get name() {
+        return tr('bookmark.goto', { number: digit })
+      },
+      defaults: [[key('Alt+Digit' + digit)]],
+      digit,
+    },
   ]),
 ) as Record<ReturnType<typeof bookmarkAction>, ReturnType<typeof command> & { digit: BookmarkDigit }>
 export const commands = {
-  open: command('打开项目', key('KeyO')),
-  file: command('打开文件', key('Shift+KeyO')),
-  new: command('新建文件', key('KeyN')),
-  close: command('关闭标签页', key('KeyW')),
-  closeOthers: command('关闭其他标签'),
-  closeAll: command('关闭所有标签'),
-  closeRight: command('关闭右侧所有标签'),
-  splitRight: command('向右拆分'),
-  splitDown: command('向下拆分'),
-  mergePanes: command('合并所有编辑区'),
-  git: command('Git 更改与提交', key('Digit9')),
-  save: command('保存当前文件', key('KeyS')),
-  'save-all': command('全部保存', key('Shift+KeyS')),
-  export: command('导出当前文件'),
-  finder: command('快速查找文件 / 符号', key('KeyP')),
-  search: command('搜索项目内容', key('Shift+KeyF')),
-  find: command('查找与替换', key('KeyF')),
-  definition: command('跳转到定义', key('KeyB'), 'F12', key('MouseLeft'), 'ForceTouch'),
-  references: command('查找引用', 'Shift+F12', 'Alt+F7'),
-  related: command('跳转到相关代码', mac ? 'Meta+Ctrl+ArrowUp' : 'Ctrl+Alt+Home'),
-  copyReference: command('复制引用 · Copy Reference', key('Alt+Shift+KeyC')),
-  copyAbsolute: command(
-    '复制绝对位置 · Copy Absolute Location',
-    key('Alt+Shift+KeyL'),
-    key('Alt+Shift+KeyA'),
-  ),
-  format: command('格式化代码', key('Alt+KeyL')),
-  lastEdit: command('返回上次编辑位置', key('Shift+Backspace')),
-  back: command('返回上一光标位置', 'Alt+ArrowLeft', 'MouseBack'),
-  forward: command('前进', 'Alt+ArrowRight', 'MouseForward'),
-  complete: command('触发补全', 'Ctrl+Space', 'Alt+Slash'),
-  accept: command('接受补全', 'Tab', 'Enter'),
-  comment: command('切换行注释', key('Slash')),
-  bookmark: command('切换书签', 'F3'),
-  bookmarkList: command('快速跳转书签', key('F3')),
-  nextBookmark: command('下一个书签', 'F2'),
-  prevBookmark: command('上一个书签', 'Shift+F2'),
+  open: command('file.openProject', key('KeyO')),
+  file: command('file.open', key('Shift+KeyO')),
+  new: command('file.new', key('KeyN')),
+  close: command('tab.close', key('KeyW')),
+  closeOthers: command('tab.closeOthers'),
+  closeAll: command('tab.closeAll'),
+  closeRight: command('tab.closeRight'),
+  splitRight: command('split.right'),
+  splitDown: command('split.down'),
+  mergePanes: command('split.merge'),
+  git: command('git.title', key('Digit9')),
+  save: command('file.saveCurrent', key('KeyS')),
+  'save-all': command('file.saveAll', key('Shift+KeyS')),
+  export: command('file.export'),
+  finder: command('nav.quickFind', key('KeyP')),
+  search: command('search.project', key('Shift+KeyF')),
+  find: command('search.findReplace', key('KeyF')),
+  definition: command('nav.definition', key('KeyB'), 'F12', key('MouseLeft'), 'ForceTouch'),
+  references: command('nav.findReferences', 'Shift+F12', 'Alt+F7'),
+  related: command('nav.goRelated', mac ? 'Meta+Ctrl+ArrowUp' : 'Ctrl+Alt+Home'),
+  copyReference: command('keymap.copyRef', key('Alt+Shift+KeyC')),
+  copyAbsolute: command('keymap.copyLocation', key('Alt+Shift+KeyL'), key('Alt+Shift+KeyA')),
+  format: command('format.code', key('Alt+KeyL')),
+  lastEdit: command('nav.lastEdit', key('Shift+Backspace')),
+  back: command('nav.previousCursor', 'Alt+ArrowLeft', 'MouseBack'),
+  forward: command('nav.forward', 'Alt+ArrowRight', 'MouseForward'),
+  complete: command('editor.complete', 'Ctrl+Space', 'Alt+Slash'),
+  accept: command('editor.accept', 'Tab', 'Enter'),
+  comment: command('editor.comment', key('Slash')),
+  bookmark: command('bookmark.action', 'F3'),
+  bookmarkList: command('bookmark.quick', key('F3')),
+  nextBookmark: command('bookmark.next', 'F2'),
+  prevBookmark: command('bookmark.previous', 'Shift+F2'),
   ...numberedBookmarks,
-  bookmarks: command('书签侧栏', key('Digit2')),
-  project: command('项目侧栏', key('Digit1')),
-  structure: command('文件结构', key('Digit7')),
-  larger: command('增大字号', key('Equal'), key('Shift+Equal'), key('WheelUp')),
-  smaller: command('减小字号', key('Minus'), key('WheelDown')),
-  resetSize: command('重置字号', key('Digit0')),
-  wrap: command('切换自动换行'),
-  settings: command('编辑器设置', key('Comma')),
+  bookmarks: command('panel.bookmarkSidebar', key('Digit2')),
+  project: command('panel.projectSidebar', key('Digit1')),
+  structure: command('panel.structure', key('Digit7')),
+  larger: command('font.increase', key('Equal'), key('Shift+Equal'), key('WheelUp')),
+  smaller: command('font.decrease', key('Minus'), key('WheelDown')),
+  resetSize: command('font.reset', key('Digit0')),
+  wrap: command('editor.wrap'),
+  settings: command('settings.title', key('Comma')),
 }
 export type Action = keyof typeof commands
 export type Keymap = Partial<Record<Action, Shortcut[]>>
 export const actions = Object.keys(commands) as Action[]
 export const bindings = (overrides: Keymap, action: Action) =>
   overrides[action] ?? commands[action].defaults
-export const pointerNames: Record<string, string> = {
-  MouseLeft: '左键',
-  MouseRight: '右键',
-  MouseMiddle: '中键',
-  MouseBack: '侧键后退',
-  MouseForward: '侧键前进',
-  WheelUp: '滚轮向上',
-  WheelDown: '滚轮向下',
-  WheelLeft: '向左滚动',
-  WheelRight: '向右滚动',
-  ForceTouch: '触控板重按',
-  PinchOut: '触控板放大',
-  PinchIn: '触控板缩小',
+export const pointerNames: Record<string, Message> = {
+  MouseLeft: 'pointer.left',
+  MouseRight: 'pointer.right',
+  MouseMiddle: 'pointer.middle',
+  MouseBack: 'pointer.back',
+  MouseForward: 'pointer.forward',
+  WheelUp: 'pointer.up',
+  WheelDown: 'pointer.down',
+  WheelLeft: 'pointer.scrollLeft',
+  WheelRight: 'pointer.scrollRight',
+  ForceTouch: 'pointer.force',
+  PinchOut: 'pointer.zoomIn',
+  PinchIn: 'pointer.zoomOut',
 }
 const labels: Record<string, string> = {
-  ...pointerNames,
   Meta: mac ? '⌘' : 'Win',
   Ctrl: mac ? '⌃' : 'Ctrl',
   Shift: mac ? '⇧' : 'Shift',
@@ -110,7 +114,7 @@ const labels: Record<string, string> = {
 export function strokeLabel(stroke: string) {
   return stroke
     .split('+')
-    .map((k) => labels[k] ?? k.replace(/^(Key|Digit)/, ''))
+    .map((k) => (pointerNames[k] ? tr(pointerNames[k]) : (labels[k] ?? k.replace(/^(Key|Digit)/, ''))))
     .join(mac ? '' : '+')
 }
 export const shortcutLabel = (keys: Shortcut) => keys.map(strokeLabel).join(' → ')

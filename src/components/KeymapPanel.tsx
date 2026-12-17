@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Keyboard, Mouse, Plus, RotateCcw, Search, X } from 'lucide-react'
 import { Tool } from './Icons'
@@ -85,7 +86,7 @@ function BindingEditor({ map, change, edit, close }: Props & { edit: Edit; close
     <div className="binding-editor">
       <button className="prefs-link" onClick={close}>
         <ArrowLeft size={14} />
-        快捷键
+        {tr('keymap.title')}
       </button>
       <h3>{commands[action].name}</h3>
       <div className="stroke-pair">
@@ -93,16 +94,18 @@ function BindingEditor({ map, change, edit, close }: Props & { edit: Edit; close
           <div key={i}>
             <button
               aria-pressed={slot === i}
-              aria-label={i ? '第二组合' : '第一组合'}
+              aria-label={i ? tr('keymap.second') : tr('keymap.first')}
               className={slot === i ? 'recording' : ''}
               onClick={() => select(i)}
             >
-              <small>{i ? '第二组合（可选）' : '第一组合'}</small>
-              <kbd>{part ? strokeLabel(part) : slot === i ? '等待输入…' : '点击录制'}</kbd>
+              <small>{i ? tr('keymap.optional') : tr('keymap.first')}</small>
+              <kbd>
+                {part ? strokeLabel(part) : slot === i ? tr('keymap.recording') : tr('keymap.record')}
+              </kbd>
             </button>
             {part && (
               <Tool
-                label={i ? '清空第二组合' : '清空第一组合'}
+                label={i ? tr('keymap.clearSecond') : tr('keymap.clearFirst')}
                 icon={X}
                 size={14}
                 onClick={() => {
@@ -118,7 +121,7 @@ function BindingEditor({ map, change, edit, close }: Props & { edit: Edit; close
       <div
         ref={pad}
         className="gesture-pad"
-        aria-label="录制输入"
+        aria-label={tr('keymap.input')}
         tabIndex={0}
         onMouseDown={(e) => {
           e.preventDefault()
@@ -130,8 +133,8 @@ function BindingEditor({ map, change, edit, close }: Props & { edit: Edit; close
           <Keyboard size={20} />
           <Mouse size={20} />
         </span>
-        按下快捷键，或在这里点击、滚动、重按或捏合
-        <small>可以同时按住修饰键。点选第二组合可设置连续操作。</small>
+        {tr('keymap.prompt')}
+        <small>{tr('keymap.help')}</small>
       </div>
       <div className="manual-gesture">
         {qualifiers.map((key) => (
@@ -151,29 +154,31 @@ function BindingEditor({ map, change, edit, close }: Props & { edit: Edit; close
         ))}
         <select
           value={pointerNames[code] ? code : ''}
-          aria-label="选择鼠标或触控板操作"
+          aria-label={tr('keymap.choose')}
           onChange={(e) => {
             combine(selected, e.target.value)
             pad.current?.focus()
           }}
         >
           <option disabled value="">
-            鼠标或触控板…
+            {tr('keymap.gesture')}
           </option>
           {Object.entries(pointerNames).map(([id, label]) => (
             <option key={id} value={id}>
-              {label}
+              {tr(label)}
             </option>
           ))}
         </select>
       </div>
       {clash.length > 0 && (
         <p role="alert">
-          与「{clash.map((a) => commands[a].name).join('、')}」冲突。替换后将移除冲突的绑定。
+          {tr('keymap.conflict', {
+            shortcuts: new Intl.ListFormat(locale()).format(clash.map((a) => commands[a].name)),
+          })}
         </p>
       )}
       <footer>
-        <button onClick={close}>取消</button>
+        <button onClick={close}>{tr('action.cancel')}</button>
         <button
           className="primary"
           disabled={!valid}
@@ -182,7 +187,7 @@ function BindingEditor({ map, change, edit, close }: Props & { edit: Edit; close
             close()
           }}
         >
-          {clash.length ? '替换冲突并应用' : '应用快捷键'}
+          {clash.length ? tr('keymap.replace') : tr('keymap.apply')}
         </button>
       </footer>
     </div>
@@ -204,12 +209,12 @@ export function KeymapPanel({ map, change }: Props) {
   return (
     <>
       <div className="prefs-row">
-        <h3>快捷键</h3>
+        <h3>{tr('keymap.title')}</h3>
         <div className="spacer" />
         {reset ? (
           <>
             <button className="prefs-link" onClick={() => askReset(false)}>
-              取消
+              {tr('action.cancel')}
             </button>
             <button
               className="prefs-link"
@@ -218,7 +223,7 @@ export function KeymapPanel({ map, change }: Props) {
                 askReset(false)
               }}
             >
-              确认恢复全部
+              {tr('keymap.confirm')}
             </button>
           </>
         ) : (
@@ -228,16 +233,16 @@ export function KeymapPanel({ map, change }: Props) {
             onClick={() => askReset(true)}
           >
             <RotateCcw size={13} />
-            恢复默认
+            {tr('action.reset')}
           </button>
         )}
       </div>
-      <p>点击已有组合进行修改，或用加号添加另一种快捷方式。</p>
+      <p>{tr('keymap.hint')}</p>
       <label className="prefs-field">
         <Search size={15} />
         <input
-          aria-label="搜索快捷键"
-          placeholder="搜索操作或快捷键"
+          aria-label={tr('keymap.search')}
+          placeholder={tr('keymap.placeholder')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -253,39 +258,39 @@ export function KeymapPanel({ map, change }: Props) {
                 {keys.map((key, index) => (
                   <div className="binding" key={index}>
                     <button
-                      aria-label={'修改' + title + ' ' + shortcutLabel(key)}
+                      aria-label={tr('keymap.edit', { action: title, key: shortcutLabel(key) })}
                       onClick={() => setEdit({ action, index })}
                     >
                       <kbd>{shortcutLabel(key)}</kbd>
                     </button>
                     <button
-                      aria-label={'移除' + title + ' ' + shortcutLabel(key)}
+                      aria-label={tr('keymap.remove', { action: title, key: shortcutLabel(key) })}
                       onClick={() => change({ ...map, [action]: keys.filter((_, i) => i !== index) })}
                     >
                       <X size={11} />
                     </button>
                   </div>
                 ))}
-                {!keys.length && <small>未设置</small>}
+                {!keys.length && <small>{tr('keymap.none')}</small>}
               </div>
               {map[action] && (
                 <Tool
                   icon={RotateCcw}
-                  label={'恢复' + title + '默认快捷键'}
+                  label={tr('keymap.reset', { action: title })}
                   size={13}
                   onClick={() => change(restore(map, action))}
                 />
               )}
               <Tool
                 icon={Plus}
-                label={'添加' + title + '快捷键'}
+                label={tr('keymap.add', { action: title })}
                 size={15}
                 onClick={() => setEdit({ action, index: -1 })}
               />
             </div>
           )
         })}
-        {!list.length && <p>未找到匹配的操作</p>}
+        {!list.length && <p>{tr('keymap.noResults')}</p>}
       </div>
     </>
   )

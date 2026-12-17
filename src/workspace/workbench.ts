@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { Text, type ChangeSet } from '@codemirror/state'
 import {
   type Bookmark,
@@ -285,7 +286,7 @@ export class Workbench {
             try {
               raw = await project.read(b.path)
             } catch {
-              this.alert(`无法重新读取 ${b.path}，保留打开的版本`)
+              this.alert(tr('file.reloadFailed', { file: b.path }))
               continue
             }
           }
@@ -302,7 +303,7 @@ export class Workbench {
       this.documents.clear()
       for (const b of this.tabs) if (!b.library) this.addDocument(b.path, b.text)
       void this.index()
-      if (!reloadClean) this.alert('已刷新项目索引，保留已打开的编辑内容')
+      if (!reloadClean) this.alert(tr('project.refreshed'))
     } catch (e) {
       this.alert(e)
     }
@@ -312,10 +313,10 @@ export class Workbench {
       !path ||
       path.split('/').some((p) => !p || p === '.' || p === '..' || p === '.git' || /[:\\\0]/.test(p))
     )
-      throw Error('请输入有效名称')
-    if (this.project.entries.some((e) => e.path === path)) throw Error('名称已存在')
+      throw Error(tr('file.validName'))
+    if (this.project.entries.some((e) => e.path === path)) throw Error(tr('file.duplicate'))
     if (parent(path) && !this.project.entries.some((e) => e.folder && e.path === parent(path)))
-      throw Error('上级文件夹不存在')
+      throw Error(tr('file.noParent'))
     if (folder) await this.project.mkdir(path)
     else await this.project.write(path, '')
     this.project.entries = [...this.project.entries, { path, folder, size: 0 }]
@@ -480,7 +481,7 @@ export class Workbench {
     while (target && target.path === here?.path && target.to === here.to)
       target = this.history.edits.pop()
     if (target) void this.open(target.path, target)
-    else this.alert('没有更早的编辑位置')
+    else this.alert(tr('nav.noEarlier'))
   }
   closing(group: Pane, tabs: Buffer[]) {
     return tabs.filter((b) => !this.panes.some((g) => g !== group && g.tabs.includes(b)))
@@ -639,7 +640,7 @@ export class Workbench {
     const { text, path } = buffer
     const raw = encode(buffer)
     try {
-      if (new Blob([raw]).size > MAX_SIZE) throw Error('文件超过 5 MB，无法保存')
+      if (new Blob([raw]).size > MAX_SIZE) throw Error(tr('file.tooLarge'))
       await project.write(path, raw, buffer.original)
       buffer.original = raw
       buffer.saved = text
@@ -648,10 +649,10 @@ export class Workbench {
       if (!silent && this.project === project) {
         this.alert(
           project.mode === 'example'
-            ? '示例已保存到本机'
+            ? tr('file.exampleSaved')
             : project.mode === 'import'
-              ? '已导出文件副本'
-              : '已保存 ' + fileName(path),
+              ? tr('file.exported')
+              : tr('status.saved') + ' ' + fileName(path),
         )
       }
       return true
@@ -659,7 +660,7 @@ export class Workbench {
       this.cancelAutoSave(buffer)
       if (this.tabs.includes(buffer) && dirty(buffer)) {
         buffer.saveError = e instanceof Error ? e.message : String(e)
-        this.alert(fileName(path) + ' 保存失败。' + buffer.saveError)
+        this.alert(tr('file.saveFailed', { file: fileName(path), error: buffer.saveError }))
       }
       return false
     }
@@ -753,7 +754,15 @@ export class Workbench {
             this.javaError = String(error)
           }
         }
-        this.issues = result.issues
+        this.issues = result.issues.map((issue) => {
+          if ('message' in issue) return issue
+          const { from, to, severity, code } = issue
+          const message =
+            issue.code === 'java.syntax'
+              ? tr(code)
+              : tr(code, { actual: issue.actual, expected: issue.expected })
+          return { from, to, severity, message }
+        })
         this.symbols = result.symbols
         if (this.editor) this.editor.dispatch(setDiagnostics(this.editor.state, this.issues))
         this.notify()
@@ -781,15 +790,14 @@ export class Workbench {
     const view = this.editor,
       b = this.active
     if (!view || !b) return
-    if (!this.pluginEnabled(b.path) || b.text.length > 500000)
-      return this.alert('当前文件未启用代码分析')
+    if (!this.pluginEnabled(b.path) || b.text.length > 500000) return this.alert(tr('language.off'))
     this.dismissCandidates()
     this.sync()
     const seq = this.lookup
     try {
       const hits = await this.client.ask('related', b.path, pos, scope)
       if (seq !== this.lookup || b !== this.active) return
-      if (!hits.length) return this.alert('未找到相关代码')
+      if (!hits.length) return this.alert(tr('nav.noRelated'))
       const word = view.state.wordAt(pos)
       view.dispatch({
         selection: { anchor: pos },
@@ -813,11 +821,11 @@ export class Workbench {
     const b = this.active
     if (!b || b.library) return
     if (!this.pluginEnabled(b.path)) {
-      this.alert(pluginFor(b.path)?.id + ' 插件已停用')
+      this.alert(tr('plugin.off', { name: pluginFor(b.path)!.id }))
       return
     }
     if (b.text.length > 500000) {
-      this.alert('大文件模式已暂停代码分析')
+      this.alert(tr('language.large'))
       return
     }
     const request = this.lookup
@@ -836,8 +844,7 @@ export class Workbench {
           try {
             const report = await analyzeJava(this.project.nativeId, b.path, b.text, pos)
             if (stale()) return
-            if (!report && !hits.length)
-              return this.alert('跳转到 Java 库需要桌面版和本机 JDK，请检查「语言支持 → Java 语言设置」')
+            if (!report && !hits.length) return this.alert(tr('java.requiresDesktop'))
             target = report?.target
           } catch (error) {
             if (stale()) return
@@ -865,7 +872,7 @@ export class Workbench {
       })
       hits = hits.filter((h, i) => !i || h.path !== hits[i - 1].path || h.from !== hits[i - 1].from)
       if (!hits.length) {
-        this.alert(refs ? '未找到引用' : '未找到项目内的定义')
+        this.alert(refs ? tr('nav.noReferences') : tr('nav.noDefinition'))
         return
       }
       this.editor?.dispatch({
@@ -919,11 +926,11 @@ export class Workbench {
   }
   jumpBookmark(digit: BookmarkDigit) {
     const target = this.bookmarks.find((m) => m.digit === digit)
-    if (!target) return this.alert('尚未设置书签 ' + digit + '，可右键点击行号设置')
+    if (!target) return this.alert(tr('bookmark.missing', { number: digit }))
     void this.open(target.path, target)
   }
   stepBookmark(direction: 1 | -1) {
-    if (!this.bookmarks.length) return this.alert('还没有书签，可在行号上右键添加')
+    if (!this.bookmarks.length) return this.alert(tr('bookmark.none'))
     const all = [...this.bookmarks].sort(orderMarks)
     if (direction < 0) all.reverse()
     const current = { ...point(this.active?.path ?? ''), line: this.cursor.line }

@@ -15,7 +15,7 @@
 }
 .prefs-layout {
   display: grid;
-  grid-template-columns: 170px minmax(0, 1fr);
+  grid-template-columns: 210px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
@@ -428,7 +428,7 @@
 }
 @media (max-width: 760px) {
   .prefs-layout {
-    grid-template-columns: 150px minmax(0, 1fr);
+    grid-template-columns: 184px minmax(0, 1fr);
   }
   .settings-pane {
     padding: 16px;

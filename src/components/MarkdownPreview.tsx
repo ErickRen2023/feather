@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import MarkdownIt from 'markdown-it'
 import { syncScroll } from '../editor/markdownScroll'
@@ -137,7 +138,7 @@ export default function MarkdownPreview({ group, wb, text, path, sync, previewOn
   return (
     <div
       className="markdown-preview"
-      aria-label="Markdown 预览"
+      aria-label={tr('markdown.title')}
       role="region"
       ref={pane}
       tabIndex={0}
@@ -148,7 +149,7 @@ export default function MarkdownPreview({ group, wb, text, path, sync, previewOn
         try {
           open(link.dataset.link || '')
         } catch {
-          wb.alert('无法打开链接')
+          wb.alert(tr('markdown.link'))
         }
       }}
     >

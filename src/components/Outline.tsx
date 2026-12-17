@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronRight, Repeat2 } from 'lucide-react'
 import type { SymbolInfo } from '../language/model'
@@ -66,7 +67,7 @@ function OutlineItem({ node, wb, file, ancestors, load }: Props) {
   const next = target && !alias ? [...trail, target.symbol] : trail
   const detail = s.detail ?? (ref ? ' → ' + ref.name : undefined)
   const title = cycle
-    ? '循环引用 · ' + [...trail, ref].map((t) => t.name).join(' → ')
+    ? tr('outline.cycle') + ' · ' + [...trail, ref].map((t) => t.name).join(' → ')
     : s.name + (detail ?? '')
   return (
     <div
@@ -79,7 +80,7 @@ function OutlineItem({ node, wb, file, ancestors, load }: Props) {
         {expandable ? (
           <button
             className="outline-toggle"
-            aria-label={(collapsed ? '展开 ' : '折叠 ') + s.name}
+            aria-label={(collapsed ? tr('action.expand') + ' ' : tr('action.collapse') + ' ') + s.name}
             onClick={() => setCollapsed(!collapsed)}
           >
             <ChevronRight size={14} className={collapsed ? '' : 'down'} />
@@ -101,14 +102,14 @@ function OutlineItem({ node, wb, file, ancestors, load }: Props) {
           {cycle && (
             <span className="outline-cycle">
               <Repeat2 size={12} />
-              循环引用
+              {tr('outline.cycle')}
             </span>
           )}
         </button>
       </div>
       {!collapsed && expandable && (
         <div role="group" className="outline-children">
-          {pending && <small className="side-note">加载中…</small>}
+          {pending && <small className="side-note">{tr('status.loading')}</small>}
           {children.map((child) => (
             <OutlineItem
               key={child.symbol.path + ':' + child.symbol.from}
@@ -146,7 +147,7 @@ export function Outline({ wb, symbols }: { wb: Workbench; symbols: SymbolInfo[] 
     }
   }, [wb, symbols])
   return (
-    <div role="tree" aria-label="文件结构" className="outline-tree">
+    <div role="tree" aria-label={tr('panel.structure')} className="outline-tree">
       {file.roots.map((node) => (
         <OutlineItem key={node.symbol.from} node={node} file={file} wb={wb} ancestors={[]} load={load} />
       ))}

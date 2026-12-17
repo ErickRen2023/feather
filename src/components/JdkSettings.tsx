@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { useEffect, useState } from 'react'
 import { Check, Pencil, Plus, ScanSearch, Trash2, X } from 'lucide-react'
 import { jdk, type JavaSettings, type Jdk, type JdkRequest } from '../language/java'
@@ -51,7 +52,7 @@ export function JdkSettings({ changed }: { changed: () => void }) {
       if (selected?.home !== next?.home || selected?.release !== next?.release) changed()
       if (request.kind === 'scan' && settings) {
         const count = value.entries.length - settings.entries.length
-        setNotice(count > 0 ? '新增 ' + count + ' 个 JDK' : '未发现新 JDK')
+        setNotice(count > 0 ? tr('java.added', { count }) : tr('java.noneFound'))
       }
       setSettings(value)
       setAction(undefined)
@@ -63,21 +64,19 @@ export function JdkSettings({ changed }: { changed: () => void }) {
   }
 
   return (
-    <section className="jdk-settings" aria-label="Java 语言设置" aria-busy={busy}>
-      <h3>Java 语言设置</h3>
+    <section className="jdk-settings" aria-label={tr('java.settings')} aria-busy={busy}>
+      <h3>{tr('java.settings')}</h3>
       {(error || settings?.error) && <p role="alert">{error || settings?.error}</p>}
       {!desktop ? (
-        <p>
-          网页版提供基础语法检查。请在桌面版添加本机 JDK，选择 Java 标准并启用编译器诊断和库源码跳转。
-        </p>
+        <p>{tr('java.web')}</p>
       ) : !settings ? (
-        busy && <p>正在检测本机 JDK…</p>
+        busy && <p>{tr('java.scanning')}</p>
       ) : (
         <>
           <div className="setting-row">
             <div>
-              <label htmlFor="current-jdk">当前 JDK</label>
-              <small>用于本机所有项目的代码检查和源码跳转</small>
+              <label htmlFor="current-jdk">{tr('java.active')}</label>
+              <small>{tr('java.activeHint')}</small>
             </div>
             <select
               id="current-jdk"
@@ -86,20 +85,21 @@ export function JdkSettings({ changed }: { changed: () => void }) {
               onChange={(e) => void configure({ kind: 'use', home: e.target.value || null })}
             >
               <option value="">
-                自动选择{!settings.active && selected ? '（JDK ' + selected.info?.major + '）' : ''}
+                {!settings.active && selected?.info
+                  ? tr('java.autoVersion', { version: selected.info.major })
+                  : tr('java.auto')}
               </option>
               {settings.entries.map((item) => (
                 <option key={item.home} value={item.home} disabled={!item.info} title={item.home}>
-                  {label(item)}
-                  {!item.info && '（不可用）'}
+                  {item.info ? label(item) : tr('java.unavailable', { name: label(item) })}
                 </option>
               ))}
             </select>
           </div>
           <div className="setting-row">
             <div>
-              <label htmlFor="java-standard">Java 语言标准</label>
-              <small>每个 JDK 可单独设置语法和标准库版本</small>
+              <label htmlFor="java-standard">{tr('java.level')}</label>
+              <small>{tr('java.levelHint')}</small>
             </div>
             <JavaStandardPicker
               major={selected?.info?.major}
@@ -112,7 +112,7 @@ export function JdkSettings({ changed }: { changed: () => void }) {
             />
           </div>
           <div className="prefs-row jdk-toolbar">
-            <strong>本机 JDK</strong>
+            <strong>{tr('java.local')}</strong>
             <span>{settings.entries.length}</span>
             <span role="status">{notice}</span>
             <div className="spacer" />
@@ -121,19 +121,13 @@ export function JdkSettings({ changed }: { changed: () => void }) {
               disabled={busy}
               onClick={() => void configure({ kind: 'scan' })}
             >
-              <ScanSearch size={15} /> 扫描本机
+              <ScanSearch size={15} /> {tr('java.scan')}
             </button>
             <button className="jdk-add" disabled={busy} onClick={() => void configure({ kind: 'add' })}>
-              <Plus size={15} /> 添加 JDK
+              <Plus size={15} /> {tr('java.add')}
             </button>
           </div>
-          {!selected && (
-            <p>
-              {settings.active
-                ? '已选的 JDK 不可用，请切换到其他 JDK 或改用「自动选择」。'
-                : '未找到可用的 JDK。请扫描本机或添加 JDK 11 及以上版本的主目录。'}
-            </p>
-          )}
+          {!selected && <p>{settings.active ? tr('java.missing') : tr('java.noJdks')}</p>}
           <ul className="jdk-list">
             {settings.entries.map((item) => (
               <JdkItem
@@ -174,11 +168,11 @@ function JdkItem({
     ? [
         item.name && 'JDK ' + info.version,
         'Java ' + (release ?? info.major),
-        info.sources ? '已找到 src.zip' : '缺少 src.zip，仅显示类声明',
+        info.sources ? tr('java.sources') : tr('java.noSources'),
       ]
         .filter(Boolean)
         .join(' · ')
-    : '目录不可用'
+    : tr('java.noDirectory')
   return (
     <li className="jdk-item">
       <span className="plugin-symbol">{info?.major ?? '–'}</span>
@@ -187,9 +181,9 @@ function JdkItem({
           {action?.kind === 'rename' ? (
             <input
               autoFocus
-              aria-label="JDK 名称"
+              aria-label={tr('java.name')}
               maxLength={64}
-              placeholder="留空恢复默认名称"
+              placeholder={tr('java.nameHint')}
               value={action.name}
               disabled={busy}
               onFocus={(e) => e.target.select()}
@@ -203,7 +197,7 @@ function JdkItem({
               <strong className="truncate" title={name}>
                 {name}
               </strong>
-              {active && <span className="jdk-active">使用中</span>}
+              {active && <span className="jdk-active">{tr('java.inUse')}</span>}
             </>
           )}
         </div>
@@ -214,31 +208,43 @@ function JdkItem({
       </div>
       {action?.kind === 'rename' ? (
         <>
-          <Tool icon={Check} label="保存名称" size={15} disabled={busy} onClick={() => apply(action)} />
-          <Tool icon={X} label="取消重命名" size={15} disabled={busy} onClick={() => edit()} />
+          <Tool
+            icon={Check}
+            label={tr('java.saveName')}
+            size={15}
+            disabled={busy}
+            onClick={() => apply(action)}
+          />
+          <Tool
+            icon={X}
+            label={tr('java.cancelRename')}
+            size={15}
+            disabled={busy}
+            onClick={() => edit()}
+          />
         </>
       ) : action?.kind === 'remove' ? (
         <div className="jdk-confirm">
-          <small>仅从列表移除，保留本机文件</small>
+          <small>{tr('java.removeHint')}</small>
           <button className="prefs-link" disabled={busy} onClick={() => edit()}>
-            取消
+            {tr('action.cancel')}
           </button>
           <button disabled={busy} onClick={() => apply(action)}>
-            确认移除
+            {tr('java.confirmRemove')}
           </button>
         </div>
       ) : (
         <>
           <Tool
             icon={Pencil}
-            label={'重命名 ' + name}
+            label={tr('action.rename') + ' ' + name}
             size={15}
             disabled={busy}
             onClick={() => edit({ kind: 'rename', home, name })}
           />
           <Tool
             icon={Trash2}
-            label={'移除 ' + name}
+            label={tr('action.remove') + ' ' + name}
             size={15}
             disabled={busy}
             onClick={() => edit({ kind: 'remove', home })}

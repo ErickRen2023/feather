@@ -2,7 +2,13 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md) · **日本語**
 
-## 未リリース
+## beta-0.0.2 · 2026年12月17日（UTC+8）
+
+[macOS ユニバーサル版をダウンロード（ZIP）](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.2/Feather-beta-0.0.2-macOS-universal.zip) · [SHA-256](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.2/Feather-beta-0.0.2-macOS-universal.zip.sha256)
+
+### 表示言語
+
+エディタ、設定、Git ツール、macOS のメニューが英語と簡体字中国語に対応しました。「Editor Settings → General → Interface language」で、システムの言語に従うか、表示言語を指定できます。切り替えても、開いているファイル、元に戻す操作の履歴、検索語はそのまま残ります。選んだ言語は次回の起動時にも適用されます。
 
 ### 編集
 
@@ -21,7 +27,9 @@
 - **macOS**　ウインドウ表示時にプロジェクト選択ボタンの位置をウインドウの操作ボタンに揃えました。⌘ キーを押しながらスクロールすると、ポインターのある編集領域の下部中央に[文字サイズとリセットボタン](../zoom.png)が表示されます。
 - **Nimbus サンプル**　サンプルをディスクに保存するようになりました。初回起動時に以前の編集内容を引き継ぎます。全 962 行の [WeatherYear.java](../../examples/nimbus/tools/WeatherYear.java) をスクロールすると、クラス名やメソッド名が画面上部に固定される様子を確認できます。
 
-## beta-0.0.1 · 2026年12月16日
+Apple シリコン搭載 Mac と Intel 搭載 Mac に対応し、macOS 13 以降が必要です。ZIP を展開し、`Feather.app` を「アプリケーション」フォルダに移動してください。このベータ版はアドホック署名済みで、Apple の公証は受けていません。
+
+## beta-0.0.1 · 2026年12月16日（UTC+8）
 
 [macOS ユニバーサル版をダウンロード（ZIP）](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.1/Feather-beta-0.0.1-macOS-universal.zip)
 

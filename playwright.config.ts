@@ -6,6 +6,7 @@ export default defineConfig({
   timeout: 25000,
   expect: { timeout: 6500 },
   use: {
+    locale: 'zh-CN',
     baseURL: 'http://127.0.0.1:4173',
     viewport: { width: 1360, height: 860 },
     screenshot: 'only-on-failure',

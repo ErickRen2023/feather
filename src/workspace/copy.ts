@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import type { Workbench } from './workbench'
 import { plainReferences } from '../language/references'
 import { pluginFor } from '../language/plugins'
@@ -38,9 +39,9 @@ export function absolutePath(root: string, path: string) {
 export async function copyText(wb: Workbench, value: string | Promise<string>) {
   try {
     await write(Promise.resolve(value))
-    wb.alert('已复制  ' + (await value))
+    wb.alert(tr('copy.done') + '  ' + (await value))
   } catch (error) {
-    wb.alert('复制失败 · ' + String(error))
+    wb.alert(tr('copy.failed') + ' ' + String(error))
   }
 }
 

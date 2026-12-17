@@ -1,3 +1,4 @@
+import { tr, locale, setLocale, resolveLocale } from './i18n'
 import {
   lazy,
   Suspense,
@@ -75,9 +76,14 @@ import { Preferences } from './components/Preferences'
 
 const GitPanel = lazy(() => import('./components/GitPanel'))
 const initialSettings = readSettings()
+setLocale(resolveLocale(initialSettings.language))
+async function syncLanguage() {
+  if (desktop) await invoke('set_language', { locale: locale() })
+}
 // Resolve the desktop project before making the editable tabs available.
 async function startWorkbench() {
   const { autoSave, disabledPlugins } = initialSettings
+  await syncLanguage().catch(() => console.warn(tr('settings.languageFailed')))
   try {
     const project = desktop ? await chooseStorage('startup') : undefined
     return new Workbench(autoSave, disabledPlugins, project ?? undefined)
@@ -93,10 +99,10 @@ type Popup = 'entry' | 'project' | 'gutter' | 'new' | 'code' | 'tab'
 type Dialog = 'font' | 'git' | 'settings' | 'finder' | 'bookmarkList' | { folder: boolean; path: string }
 type Confirmation = { buffers: Buffer[]; proceed: () => void }
 const activities = [
-  ['project', Folder, '项目'],
-  ['search', Search, '全局搜索'],
-  ['structure', ListTree, '文件结构'],
-  ['bookmarks', Bookmark, '书签'],
+  ['project', Folder, 'panel.project'],
+  ['search', Search, 'panel.search'],
+  ['structure', ListTree, 'panel.structure'],
+  ['bookmarks', Bookmark, 'panel.bookmarks'],
 ] as const
 
 function Results() {
@@ -104,12 +110,12 @@ function Results() {
   if (!results) return null
   const title =
     results === 'issues'
-      ? '问题'
+      ? tr('panel.problems')
       : results === 'definitions'
-        ? '多个定义'
+        ? tr('nav.definitions')
         : results === 'related'
-          ? '相关代码'
-          : '引用'
+          ? tr('nav.related')
+          : tr('nav.references')
   return (
     <section className="results">
       <div className="results-heading">
@@ -117,7 +123,7 @@ function Results() {
         <span>{results === 'issues' ? issues.length : matches.length}</span>
         <small>{results === 'issues' && b ? fileName(b.path) : wb.matchName}</small>
         <div className="spacer" />
-        <Tool icon={X} label="关闭面板" onClick={() => wb.showResults(null)} />
+        <Tool icon={X} label={tr('panel.close')} onClick={() => wb.showResults(null)} />
       </div>
       <div className="scroll">
         {results === 'issues' && b ? (
@@ -130,12 +136,12 @@ function Results() {
               >
                 <CircleX size={15} />
                 <span className="truncate">{issue.message}</span>
-                <small>第 {lineInfo(b.text, issue.from).number} 行</small>
+                <small>{tr('status.line', { line: lineInfo(b.text, issue.from).number })}</small>
               </button>
             ))
           ) : (
             <div className="side-note">
-              <CircleCheck size={15} /> 当前文件没有已知问题
+              <CircleCheck size={15} /> {tr('problems.none')}
             </div>
           )
         ) : (
@@ -161,17 +167,20 @@ function Empty({
       <img src="/feather.svg" width={55} alt="" />
       <button onClick={choose}>
         <FolderOpen size={17} />
-        打开项目<kbd>{hint(keymap, 'open')}</kbd>
+        {tr('file.openProject')}
+        <kbd>{hint(keymap, 'open')}</kbd>
       </button>
       {!wb.project.single && (
         <button onClick={create}>
           <FilePlus2 size={17} />
-          新建文件<kbd>{hint(keymap, 'new')}</kbd>
+          {tr('file.new')}
+          <kbd>{hint(keymap, 'new')}</kbd>
         </button>
       )}
       <button onClick={find}>
         <Search size={17} />
-        查找文件<kbd>{hint(keymap, 'finder')}</kbd>
+        {tr('file.find')}
+        <kbd>{hint(keymap, 'finder')}</kbd>
       </button>
     </div>
   )
@@ -182,7 +191,7 @@ function Status({ settings, configure }: { settings: Settings; configure: () => 
     <footer className="status">
       <button
         onClick={() => wb.showResults(wb.results === 'issues' ? null : 'issues')}
-        title="当前文件问题"
+        title={tr('problems.current')}
       >
         <CircleX size={14} />
         {wb.issues.filter((i) => i.severity === 'error').length}
@@ -190,40 +199,44 @@ function Status({ settings, configure }: { settings: Settings; configure: () => 
         {wb.issues.filter((i) => i.severity === 'warning').length}
       </button>
       {wb.git.available && wb.git.mode !== 'off' && (
-        <span title="Git 自动操作">
+        <span title={tr('git.auto')}>
           <GitBranch size={14} />
-          {wb.git.hasPending ? '等待 Git…' : wb.git.mode === 'stage' ? '自动暂存' : '自动提交'}
+          {wb.git.hasPending
+            ? tr('git.waiting')
+            : wb.git.mode === 'stage'
+              ? tr('git.autoStage')
+              : tr('git.autoCommit')}
         </span>
       )}
       {wb.indexing ? (
-        <span>正在索引…</span>
+        <span>{tr('status.indexing')}</span>
       ) : wb.partial ? (
-        <span title="项目较大，已限制后台索引范围">部分索引</span>
+        <span title={tr('status.limitedHint')}>{tr('status.limited')}</span>
       ) : null}
       {b && (
         <span className="save-status" title={b.saveError}>
           {b.library ? (
             b.path.startsWith('api:/') ? (
-              '只读 · 类声明'
+              tr('status.class')
             ) : (
-              '只读 · 库源码'
+              tr('status.library')
             )
           ) : wb.isSaving(b) ? (
-            '保存中…'
+            tr('status.saving')
           ) : b.saveError ? (
             <button className="error" onClick={() => void wb.save(b)}>
               <CircleAlert size={14} />
-              未保存 · 点击重试
+              {tr('status.retry')}
             </button>
           ) : dirty(b) ? (
             <>
               <i className="dot" />
-              {wb.canAutoSave ? '等待自动保存' : '未保存'}
+              {wb.canAutoSave ? tr('status.pending') : tr('status.unsaved')}
             </>
           ) : (
             <>
               <CircleCheck size={14} />
-              已保存
+              {tr('status.saved')}
             </>
           )}
         </span>
@@ -231,15 +244,15 @@ function Status({ settings, configure }: { settings: Settings; configure: () => 
       <div className="spacer" />
       {b && (
         <>
-          <span>
-            行 {wb.cursor.line}，列 {wb.cursor.col}
-          </span>
-          <button onClick={configure}>空格 {settings.indent}</button>
+          <span>{tr('status.position', { line: wb.cursor.line, column: wb.cursor.col })}</span>
+          <button onClick={configure}>
+            {tr('status.spaces')} {settings.indent}
+          </button>
           <span>UTF-8{b.original.startsWith('\uFEFF') ? ' BOM' : ''}</span>
           <span>{b.original.includes('\r\n') ? 'CRLF' : 'LF'}</span>
           <span className="status-language">
             <FileIcon path={b.path} />
-            {enabledPlugin(b.path, settings.disabledPlugins)?.id ?? '纯文本'}
+            {enabledPlugin(b.path, settings.disabledPlugins)?.id ?? tr('language.text')}
           </span>
         </>
       )}
@@ -310,6 +323,13 @@ export default function App() {
   }, [zoomNotice, holdZoom, dialog, popup, confirm, b, zoomNotice?.pane.active])
   const change = (patch: Partial<Settings>) => {
     const next = { ...latest.current, ...patch }
+    const language = resolveLocale(next.language)
+    if (language !== locale()) {
+      setLocale(language)
+      void syncLanguage()
+        .catch(() => wb.alert(tr('settings.languageFailed')))
+        .finally(() => wb.inspect(0))
+    }
     latest.current = next
     wb.trackCaret = next.trackCaret
     if (patch.disabledPlugins) wb.setPlugins(patch.disabledPlugins)
@@ -317,6 +337,13 @@ export default function App() {
     setSettings(next)
     localStorage.setItem('feather.prefs', JSON.stringify(next))
   }
+  useEffect(() => {
+    function onLanguageChange() {
+      if (latest.current.language === 'system') change({})
+    }
+    window.addEventListener('languagechange', onLanguageChange)
+    return () => window.removeEventListener('languagechange', onLanguageChange)
+  }, [])
   function dismiss() {
     setPopup(null)
     setDialog(null)
@@ -357,7 +384,7 @@ export default function App() {
         if (project) {
           await wb.load(project)
           setQuery('')
-          if (project.mode === 'import') wb.alert('此浏览器以副本打开，保存时将下载文件。')
+          if (project.mode === 'import') wb.alert(tr('project.copy'))
         }
       } catch (e) {
         wb.alert(e)
@@ -372,7 +399,7 @@ export default function App() {
   }
   function newFile(path = '', folder = false) {
     if (!wb.project.single) setDialog({ path, folder })
-    else wb.alert('请先打开一个项目文件夹')
+    else wb.alert(tr('project.required'))
   }
   function openSearch() {
     const s = wb.editor?.state
@@ -557,7 +584,7 @@ export default function App() {
     const stop = win.onCloseRequested((e) => {
       if (wb.git.dirty || wb.git.busy) {
         e.preventDefault()
-        wb.alert('请先完成或关闭 Git 操作')
+        wb.alert(tr('git.busy'))
         return
       }
       if (wb.git.hasPending || wb.tabs.some((b) => wb.needsSave(b))) {
@@ -609,12 +636,19 @@ export default function App() {
       return false
     },
   })
-  function menuItem(icon: ReactNode, title: string, click: () => void, hint?: string, disabled = false) {
+  function menuItem(
+    icon: ReactNode,
+    title: string,
+    click: () => void,
+    hint?: string,
+    disabled = false,
+    disabledTitle?: string,
+  ) {
     return (
       <button
         className="menu-item"
         aria-label={title}
-        title={disabled && title.startsWith('复制绝对') ? '仅适用于桌面端打开的本地文件' : undefined}
+        title={disabled ? disabledTitle : undefined}
         disabled={disabled}
         onClick={() => {
           setPopup(null)
@@ -631,7 +665,7 @@ export default function App() {
   function locationActions(pos?: number) {
     return menuItem(
       <MapPin />,
-      wb.project.root && !b?.library ? '复制绝对位置' : '复制相对位置',
+      wb.project.root && !b?.library ? tr('copy.absoluteLocation') : tr('copy.relativeLocation'),
       () => run('copyAbsolute', pos),
       shortcut('copyAbsolute'),
     )
@@ -640,16 +674,18 @@ export default function App() {
     const root = wb.project.root
     return (
       <>
-        {menuItem(<Copy />, '复制名称', () => void copyText(wb, fileName(path) || wb.project.name))}
-        {!library && menuItem(<FolderTree />, '复制相对路径', () => void copyText(wb, path || '.'))}
+        {menuItem(<Copy />, tr('copy.name'), () => void copyText(wb, fileName(path) || wb.project.name))}
+        {!library &&
+          menuItem(<FolderTree />, tr('copy.relativePath'), () => void copyText(wb, path || '.'))}
         {menuItem(
           <MapPin />,
-          '复制绝对路径',
+          tr('copy.absolutePath'),
           () => {
             if (root) void copyText(wb, absolutePath(root, path))
           },
           undefined,
           !root || library,
+          tr('copy.desktop'),
         )}
       </>
     )
@@ -660,37 +696,42 @@ export default function App() {
     return (
       <>
         <small className="truncate">{fileName(t.path)}</small>
-        {menuItem(<X />, '关闭标签页', () => closeTabs(group, [t]), shortcut('close'))}
+        {menuItem(<X />, tr('tab.close'), () => closeTabs(group, [t]), shortcut('close'))}
         {menuItem(
           <PanelsTopLeft />,
-          '关闭其他标签',
+          tr('tab.closeOthers'),
           () => closeTabs(group, others),
           shortcut('closeOthers'),
           !others.length,
         )}
         {menuItem(
           <ArrowRightToLine />,
-          '关闭右侧所有标签',
+          tr('tab.closeRight'),
           () => closeTabs(group, right),
           shortcut('closeRight'),
           !right.length,
         )}
-        {menuItem(<XCircle />, '关闭所有标签', () => closeTabs(group, group.tabs), shortcut('closeAll'))}
+        {menuItem(
+          <XCircle />,
+          tr('tab.closeAll'),
+          () => closeTabs(group, group.tabs),
+          shortcut('closeAll'),
+        )}
         <hr />
         {menuItem(
           <Columns2 />,
-          '向右拆分',
+          tr('split.right'),
           () => wb.moveTab(group, t, group, 'right', 0, true),
           shortcut('splitRight'),
         )}
         {menuItem(
           <Rows2 />,
-          '向下拆分',
+          tr('split.down'),
           () => wb.moveTab(group, t, group, 'bottom', 0, true),
           shortcut('splitDown'),
         )}
         {wb.panes.length > 1 &&
-          menuItem(<PanelsTopLeft />, '合并所有编辑区', () => wb.mergePanes(), shortcut('mergePanes'))}
+          menuItem(<PanelsTopLeft />, tr('split.merge'), () => wb.mergePanes(), shortcut('mergePanes'))}
         <hr />
         {pathActions(t.path, t.library)}
       </>
@@ -727,13 +768,17 @@ export default function App() {
             <img src="/feather.svg" width={26} alt="Feather" />
           </div>
           <i className="divider" />
-          <button className="project-button" title="切换项目" onClick={(e) => openPopup('project', e)}>
+          <button
+            className="project-button"
+            title={tr('project.switch')}
+            onClick={(e) => openPopup('project', e)}
+          >
             <Folder size={17} />
             <span className="truncate">{wb.project.name}</span>
             <ChevronDown size={13} />
           </button>
           {wb.project.branch && (
-            <button className="title-branch" title="Git 更改与提交" onClick={() => setDialog('git')}>
+            <button className="title-branch" title={tr('git.title')} onClick={() => setDialog('git')}>
               <GitBranch size={15} />
               <span className="truncate">{wb.project.branch}</span>
             </button>
@@ -744,34 +789,42 @@ export default function App() {
             <>
               <Tool
                 icon={ArrowLeft}
-                label={'返回上一光标位置  ' + shortcut('back')}
+                label={tr('nav.previousCursor') + '  ' + shortcut('back')}
                 disabled={!wb.history.past.length}
                 onClick={() => wb.back()}
               />
               <Tool
                 icon={ArrowRight}
-                label={'前进  ' + shortcut('forward')}
+                label={tr('nav.forward') + '  ' + shortcut('forward')}
                 disabled={!wb.history.future.length}
                 onClick={() => wb.back(true)}
               />
             </>
           )}
-          <button className="quick-search" onClick={() => setDialog('finder')} aria-label="快速查找">
+          <button
+            className="quick-search"
+            onClick={() => setDialog('finder')}
+            aria-label={tr('nav.quick')}
+          >
             <Search size={15} />
-            搜索文件或符号
+            {tr('nav.search')}
             <div className="spacer" />
             <kbd>{shortcut('finder')}</kbd>
           </button>
         </div>
         <div className="title-right" data-tauri-drag-region>
-          <Tool icon={PanelLeft} label="切换侧栏" onClick={() => wb.toggle(wb.panel ?? 'project')} />
+          <Tool
+            icon={PanelLeft}
+            label={tr('panel.toggleSide')}
+            onClick={() => wb.toggle(wb.panel ?? 'project')}
+          />
           <Tool
             icon={PanelBottom}
-            label="切换底部面板"
+            label={tr('panel.toggleBottom')}
             active={!!wb.results}
             onClick={() => wb.showResults(wb.results ? null : 'issues')}
           />
-          <Tool icon={Gear} label="编辑器设置" onClick={() => setDialog('settings')} />
+          <Tool icon={Gear} label={tr('settings.title')} onClick={() => setDialog('settings')} />
         </div>
       </header>
       <div className="workspace">
@@ -780,7 +833,7 @@ export default function App() {
             <Tool
               key={key}
               icon={icon}
-              label={label + '  ' + shortcut(key)}
+              label={tr(label) + '  ' + shortcut(key)}
               active={wb.panel === key}
               onClick={() => traverse(key)}
               size={20}
@@ -788,14 +841,14 @@ export default function App() {
           ))}
           <Tool
             icon={GitBranch}
-            label={'Git 更改与提交  ' + shortcut('git')}
+            label={tr('git.title') + '  ' + shortcut('git')}
             size={19}
             onClick={() => setDialog('git')}
           />
           <div className="spacer" />
           <Tool
             icon={CircleAlert}
-            label="问题"
+            label={tr('panel.problems')}
             size={20}
             active={wb.results === 'issues'}
             onClick={() => wb.showResults(wb.results === 'issues' ? null : 'issues')}
@@ -840,19 +893,23 @@ export default function App() {
                   onBlur={() => setHoldZoom(false)}
                 >
                   <span>
-                    字号 <strong>{settings.zoomFont ?? settings.font} px</strong>
+                    {tr('font.sizeShort')} <strong>{settings.zoomFont ?? settings.font} px</strong>
                   </span>
                   <button
                     disabled={settings.zoomFont === undefined}
-                    title={'恢复所有编辑器的字号  ' + shortcut('resetSize')}
+                    title={tr('font.resetAll') + '  ' + shortcut('resetSize')}
                     onClick={() => {
                       run('resetSize')
                       zoomNotice.pane.view?.focus()
                     }}
                   >
-                    恢复到 {settings.font} px
+                    {tr('font.resetTo', { size: settings.font })}
                   </button>
-                  <button aria-label="字体设置" title="字体设置" onClick={() => setDialog('font')}>
+                  <button
+                    aria-label={tr('font.settings')}
+                    title={tr('font.settings')}
+                    onClick={() => setDialog('font')}
+                  >
                     <Gear size={14} />
                   </button>
                 </div>
@@ -885,7 +942,7 @@ export default function App() {
       </div>
       {pending && (
         <div className="key-pending" role="status">
-          {pending}　等待第二组合…
+          {pending}　{tr('keymap.waiting')}
         </div>
       )}
       <Status settings={settings} configure={() => setDialog('settings')} />
@@ -901,9 +958,11 @@ export default function App() {
             className={['gutter', 'code', 'tab'].includes(popup.name) ? 'menu gutter-menu' : 'menu'}
             style={{ top: popup.y, left: popup.x }}
             ref={(el) => {
-              if (el)
-                el.style.top =
-                  Math.max(6, Math.min(popup.y, window.innerHeight - el.offsetHeight - 6)) + 'px'
+              if (!el) return
+              el.style.left =
+                Math.max(6, Math.min(popup.x, window.innerWidth - el.offsetWidth - 6)) + 'px'
+              el.style.top =
+                Math.max(6, Math.min(popup.y, window.innerHeight - el.offsetHeight - 6)) + 'px'
             }}
             role="menu"
           >
@@ -912,56 +971,61 @@ export default function App() {
               <>
                 {menuItem(
                   <Undo2 />,
-                  '返回上一光标位置',
+                  tr('nav.previousCursor'),
                   () => run('back'),
                   shortcut('back'),
                   !wb.history.past.length,
                 )}
                 {menuItem(
                   <Redo2 />,
-                  '前进',
+                  tr('nav.forward'),
                   () => run('forward'),
                   shortcut('forward'),
                   !wb.history.future.length,
                 )}
                 {menuItem(
                   <FileCode2 />,
-                  '跳转到定义',
+                  tr('nav.definition'),
                   () => run('definition', popup.pos),
                   shortcut('definition'),
                 )}
                 {menuItem(
                   <ArrowRightLeft />,
-                  '跳转到相关代码',
+                  tr('nav.goRelated'),
                   () => run('related', popup.pos),
                   shortcut('related'),
                 )}
                 {menuItem(
                   <Search />,
-                  '查找引用',
+                  tr('nav.findReferences'),
                   () => run('references', popup.pos),
                   shortcut('references'),
                 )}
                 <hr />
                 {menuItem(
                   <Copy />,
-                  '复制引用',
+                  tr('copy.reference'),
                   () => run('copyReference', popup.pos),
                   shortcut('copyReference'),
                 )}
                 {enabledPlugin(popup.path, settings.disabledPlugins)?.id === 'Java' &&
                   menuItem(
                     <FileCode2 />,
-                    '复制方法签名',
+                    tr('copy.signature'),
                     () => void copyLocation(wb, 'copySignature', popup.pos),
                   )}
                 {locationActions(popup.pos)}
                 <hr />
                 {formatter(wb, b) &&
-                  menuItem(<TextAlignStart />, '格式化代码', () => run('format'), shortcut('format'))}
+                  menuItem(
+                    <TextAlignStart />,
+                    tr('format.code'),
+                    () => run('format'),
+                    shortcut('format'),
+                  )}
                 {menuItem(
                   <Scissors />,
-                  '剪切',
+                  tr('edit.cut'),
                   () => {
                     wb.editor?.focus()
                     document.execCommand('cut')
@@ -971,7 +1035,7 @@ export default function App() {
                 )}
                 {menuItem(
                   <Copy />,
-                  '复制',
+                  tr('edit.copy'),
                   () => {
                     wb.editor?.focus()
                     document.execCommand('copy')
@@ -981,7 +1045,7 @@ export default function App() {
                 )}
                 {menuItem(
                   <File />,
-                  '粘贴',
+                  tr('edit.paste'),
                   async () => {
                     try {
                       const view = wb.editor,
@@ -1000,8 +1064,13 @@ export default function App() {
             )}
             {popup.name === 'project' && (
               <>
-                {menuItem(<FolderOpen />, '打开项目…', () => choose(), shortcut('open'))}
-                {menuItem(<File />, '打开文件…', () => choose('file'), shortcut('file'))}
+                {menuItem(
+                  <FolderOpen />,
+                  tr('file.openProjectDialog'),
+                  () => choose(),
+                  shortcut('open'),
+                )}
+                {menuItem(<File />, tr('file.openDialog'), () => choose('file'), shortcut('file'))}
               </>
             )}
             {(popup.name === 'new' || popup.name === 'entry') && (
@@ -1009,8 +1078,8 @@ export default function App() {
                 <small className="truncate">{popup.path || wb.project.name}</small>
                 {!wb.project.single && (
                   <>
-                    {menuItem(<FilePlus2 />, '新建文件', () => newFile(createAt), shortcut('new'))}
-                    {menuItem(<FolderPlus />, '新建文件夹', () => newFile(createAt, true))}
+                    {menuItem(<FilePlus2 />, tr('file.new'), () => newFile(createAt), shortcut('new'))}
+                    {menuItem(<FolderPlus />, tr('file.newFolder'), () => newFile(createAt, true))}
                     {popup.name === 'entry' && <hr />}
                   </>
                 )}
@@ -1019,10 +1088,12 @@ export default function App() {
             )}
             {popup.name === 'gutter' && popup.pos !== undefined && wb.editor && (
               <>
-                <small>第 {wb.editor.state.doc.lineAt(popup.pos).number} 行</small>
+                <small>
+                  {tr('status.line', { line: wb.editor.state.doc.lineAt(popup.pos).number })}
+                </small>
                 {menuItem(
                   marked ? <BookmarkMinus /> : <BookmarkPlus />,
-                  marked ? '移除书签' : '添加书签',
+                  marked ? tr('bookmark.remove') : tr('bookmark.add'),
                   () => wb.bookmark(popup.pos),
                   shortcut('bookmark'),
                 )}
@@ -1038,20 +1109,20 @@ export default function App() {
                 <hr />
                 {menuItem(
                   <Bookmark />,
-                  '快速跳转书签',
+                  tr('bookmark.quick'),
                   () => setDialog('bookmarkList'),
                   shortcut('bookmarkList'),
                 )}
                 {menuItem(
                   <ArrowUp />,
-                  '上一个书签',
+                  tr('bookmark.previous'),
                   () => wb.stepBookmark(-1),
                   shortcut('prevBookmark'),
                   !wb.bookmarks.length,
                 )}
                 {menuItem(
                   <ArrowDown />,
-                  '下一个书签',
+                  tr('bookmark.next'),
                   () => wb.stepBookmark(1),
                   shortcut('nextBookmark'),
                   !wb.bookmarks.length,
@@ -1088,11 +1159,17 @@ export default function App() {
       {dialog === 'bookmarkList' && <BookmarkPicker wb={wb} keymap={settings.keymap} close={dismiss} />}
       {dialog && typeof dialog === 'object' && <NewItem wb={wb} close={dismiss} {...dialog} />}
       {confirm && (
-        <Modal title="保存更改？" close={dismiss}>
+        <Modal title={tr('file.saveChanges')} close={dismiss}>
           <div className="confirmation">
-            <p>{confirm.buffers.map((b) => fileName(b.path)).join('、')} 的更改尚未保存。</p>
+            <p>
+              {tr('file.unsaved', {
+                files: new Intl.ListFormat(locale()).format(
+                  confirm.buffers.map((b) => fileName(b.path)),
+                ),
+              })}
+            </p>
             <footer>
-              <button onClick={dismiss}>取消</button>
+              <button onClick={dismiss}>{tr('action.cancel')}</button>
               <button
                 className="discard"
                 onClick={() => {
@@ -1100,7 +1177,7 @@ export default function App() {
                   confirm.proceed()
                 }}
               >
-                不保存
+                {tr('action.discard')}
               </button>
               <button
                 className="primary"
@@ -1110,7 +1187,7 @@ export default function App() {
                   confirm.proceed()
                 }}
               >
-                保存
+                {tr('file.save')}
               </button>
             </footer>
           </div>

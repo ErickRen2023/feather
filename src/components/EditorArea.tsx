@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { createPortal } from 'react-dom'
 import {
   lazy,
@@ -31,9 +32,9 @@ import './panes.css'
 
 const MarkdownPreview = lazy(() => import('./MarkdownPreview'))
 const markdownModes = [
-  ['source', '仅编辑', CodeXml],
-  ['split', '编辑和预览', Columns2],
-  ['preview', '仅预览', Eye],
+  ['source', 'markdown.edit', CodeXml],
+  ['split', 'markdown.split', Columns2],
+  ['preview', 'markdown.preview', Eye],
 ] as const
 type MarkdownMode = (typeof markdownModes)[number][0]
 
@@ -190,8 +191,8 @@ function EditorGroup({
               </button>
               <button
                 className="close-tab"
-                title={'关闭 ' + fileName(t.path)}
-                aria-label={'关闭 ' + t.path}
+                title={tr('action.close') + ' ' + fileName(t.path)}
+                aria-label={tr('action.close') + ' ' + t.path}
                 onClick={() => close(g, [t])}
               >
                 <X size={14} />
@@ -241,12 +242,12 @@ function EditorGroup({
             </div>
             <div className="spacer" />
             {markdown && (
-              <div role="group" aria-label="Markdown 视图" className="md-toolbar">
+              <div role="group" aria-label={tr('markdown.view')} className="md-toolbar">
                 {markdownModes.map(([value, label, Icon]) => (
                   <button
                     key={value}
-                    title={label}
-                    aria-label={label}
+                    title={tr(label)}
+                    aria-label={tr(label)}
                     aria-pressed={mdMode === value}
                     onClick={() => setMdMode(value)}
                   >
@@ -255,8 +256,8 @@ function EditorGroup({
                 ))}
                 {mdMode === 'split' && (
                   <button
-                    title={sync ? '关闭同步滚动' : '开启同步滚动'}
-                    aria-label="同步滚动"
+                    title={sync ? tr('markdown.syncOff') : tr('markdown.syncOn')}
+                    aria-label={tr('markdown.sync')}
                     aria-pressed={sync}
                     onClick={() => setSync(!sync)}
                   >
@@ -268,7 +269,7 @@ function EditorGroup({
             {active && !b.library && (
               <button
                 className={'check-code ' + (wb.issues.length ? 'warning' : '')}
-                title={wb.issues.length ? '查看当前文件问题' : '当前文件没有已知问题'}
+                title={wb.issues.length ? tr('problems.view') : tr('problems.none')}
                 onClick={() => wb.showResults(wb.results === 'issues' ? null : 'issues')}
               >
                 {wb.issues.length ? (
@@ -338,7 +339,7 @@ export function EditorArea(props: Props) {
       </div>
       <div
         role="separator"
-        aria-label="调整编辑区大小"
+        aria-label={tr('split.resize')}
         aria-orientation={horizontal ? 'vertical' : 'horizontal'}
         className="split-handle"
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}

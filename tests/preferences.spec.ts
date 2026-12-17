@@ -345,7 +345,7 @@ test('plugin disable removes the grammar and worker symbols immediately, retains
   await expect(p.locator('.save-status')).toContainText('已保存')
   await expect(editor(p)).toContainText('const item = { total: 30 }')
   await settings(p, '语言插件')
-  await p.getByLabel('筛选插件').selectOption('已停用')
+  await p.getByLabel('筛选插件').selectOption({ label: '已停用' })
   await toggle(p, 'TypeScript').click()
   await p.keyboard.press('Escape')
   await expect(p.locator('.status-language')).toContainText('TypeScript')
