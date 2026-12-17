@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) · **简体中文** · [日本語](CHANGELOG.ja.md)
 
-## beta-0.0.2 · 2026 年 12 月 17 日
+## beta-0.0.2 · 2026 年 12 月 17 日 · 17:40 UTC+8
 
 [下载 macOS 通用版 ZIP](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.2/Feather-beta-0.0.2-macOS-universal.zip) · [SHA-256](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.2/Feather-beta-0.0.2-macOS-universal.zip.sha256)
 
@@ -29,7 +29,7 @@
 
 支持 Apple 芯片和 Intel Mac，需 macOS 13 或更高版本。解压后将 `Feather.app` 拖入「应用程序」。测试版采用临时签名，未经 Apple 公证。
 
-## beta-0.0.1 · 2026 年 12 月 16 日
+## beta-0.0.1 · 2026 年 12 月 16 日 · 18:06 UTC+8
 
 [下载 macOS 通用版 ZIP](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.1/Feather-beta-0.0.1-macOS-universal.zip)
 

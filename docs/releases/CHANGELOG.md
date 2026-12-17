@@ -2,7 +2,7 @@
 
 **English** · [简体中文](CHANGELOG.zh-CN.md) · [日本語](CHANGELOG.ja.md)
 
-## beta-0.0.2 · December 17, 2026
+## beta-0.0.2 · December 17, 2026 · 17:40 UTC+8
 
 [Download for macOS · Universal ZIP](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.2/Feather-beta-0.0.2-macOS-universal.zip) · [SHA-256](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.2/Feather-beta-0.0.2-macOS-universal.zip.sha256)
 
@@ -29,7 +29,7 @@ Feather now supports English and Simplified Chinese throughout the editor, setti
 
 Requires macOS 13 or later on Apple silicon or Intel. Unzip the download and drag `Feather.app` to Applications. This beta is ad hoc signed and has not been notarized by Apple.
 
-## beta-0.0.1 · December 16, 2026
+## beta-0.0.1 · December 16, 2026 · 18:06 UTC+8
 
 [Download for macOS · Universal ZIP](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.1/Feather-beta-0.0.1-macOS-universal.zip)
 

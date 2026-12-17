@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md) · **日本語**
 
-## beta-0.0.2 · 2026年12月17日
+## beta-0.0.2 · 2026年12月17日 · 17:40 UTC+8
 
 [macOS ユニバーサル版をダウンロード（ZIP）](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.2/Feather-beta-0.0.2-macOS-universal.zip) · [SHA-256](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.2/Feather-beta-0.0.2-macOS-universal.zip.sha256)
 
@@ -29,7 +29,7 @@
 
 Apple シリコン搭載 Mac と Intel 搭載 Mac に対応し、macOS 13 以降が必要です。ZIP を展開し、`Feather.app` を「アプリケーション」フォルダに移動してください。このベータ版はアドホック署名済みで、Apple の公証は受けていません。
 
-## beta-0.0.1 · 2026年12月16日
+## beta-0.0.1 · 2026年12月16日 · 18:06 UTC+8
 
 [macOS ユニバーサル版をダウンロード（ZIP）](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.1/Feather-beta-0.0.1-macOS-universal.zip)
 
