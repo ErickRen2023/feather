@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import type { Action, RequestMap, Request } from './model'
 import LanguageWorker from './worker?worker'
 
@@ -9,7 +10,7 @@ export class LanguageClient {
   private lastId = 0
   private pending = new Map<number, Waiting>()
   private versions = new Map<string, string>()
-  private timeout = setTimeout(() => this.cancel(new Error('语言服务启动超时，请刷新项目')), 15000)
+  private timeout = setTimeout(() => this.cancel(new Error(tr('language.timeout'))), 15000)
   constructor() {
     this.worker.onmessage = ({ data }) => {
       // WKWebView can drop early messages while a module worker is loading.
@@ -27,7 +28,7 @@ export class LanguageClient {
       else wait?.resolve(data.result as never)
       this.pending.delete(data.id)
     }
-    this.worker.onerror = (e) => this.cancel(new Error(e.message || '语言服务加载失败'))
+    this.worker.onerror = (e) => this.cancel(new Error(e.message || tr('language.failed')))
   }
   update(path: string, text: string) {
     if (this.versions.get(path) === text) return
@@ -54,6 +55,6 @@ export class LanguageClient {
   }
   dispose() {
     this.worker.terminate()
-    this.cancel(new Error('项目已关闭'))
+    this.cancel(new Error(tr('project.closed')))
   }
 }

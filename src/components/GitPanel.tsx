@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import {
   GitBranch,
@@ -33,14 +34,14 @@ import { FileIcon, Tool } from './Icons'
 import { Modal } from './Dialogs'
 import './git.css'
 
-const labels = {
-  working: ['暂存区', '工作区'],
-  staged: ['HEAD', '暂存区'],
-  all: ['HEAD', '工作区'],
-  revision: ['父提交', '所选提交'],
-}
 type Props = { wb: Workbench; close: () => void; choose: () => void }
 export default function GitPanel({ wb, close, choose }: Props) {
+  const labels = {
+    working: [tr('git.index'), tr('git.workingTree')],
+    staged: ['HEAD', tr('git.index')],
+    all: ['HEAD', tr('git.workingTree')],
+    revision: [tr('git.parent'), tr('git.selected')],
+  }
   const git = wb.git
   const status = git.status
   const [ready, setReady] = useState(false)
@@ -91,7 +92,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
     if (busy) return
     if (!dirty.current) return next()
     ask({
-      message: '尚有未保存的合并编辑，确定放弃这些编辑吗？',
+      message: tr('merge.discard'),
       accept: () => {
         dirty.current = git.dirty = false
         next()
@@ -191,10 +192,10 @@ export default function GitPanel({ wb, close, choose }: Props) {
       if (request.kind === 'commit' || request.kind === 'stage' || request.kind === 'resolve') {
         const paths = request.kind === 'resolve' ? [request.path] : request.paths
         if (wb.tabs.some((b) => paths.includes(b.path) && wb.needsSave(b)))
-          throw Error('文件有尚未保存的编辑，请返回编辑器保存后再操作。')
+          throw Error(tr('git.unsaved'))
       }
       if (request.kind === 'branch' && wb.tabs.some((b) => wb.needsSave(b)))
-        throw Error('请先保存所有文件')
+        throw Error(tr('git.saveFirst'))
       const result = await git.request<string>(request)
       if (request.kind === 'branch') {
         setNewBranch('')
@@ -204,16 +205,16 @@ export default function GitPanel({ wb, close, choose }: Props) {
           request.action === 'merge'
             ? result === 'conflict'
               ? ''
-              : '已合并 ' + request.name
-            : '已切换到 ' + request.name
+              : tr('git.merged', { name: request.name })
+            : tr('git.switched', { name: request.name })
       }
       if (request.kind === 'resolve') {
         dirty.current = git.dirty = false
         await wb.resolved(request.path, request.result)
-        git.message = '已解决并暂存 ' + request.path
+        git.message = tr('git.resolved') + ' ' + request.path
       }
       if (request.kind === 'commit') {
-        git.message = (request.amend ? '已修订 ' : '已提交 ') + result.slice(0, 8)
+        git.message = tr(request.amend ? 'git.amended' : 'git.committed', { hash: result.slice(0, 8) })
         setMessage('')
         git.draft = ''
         setAmend(false)
@@ -233,7 +234,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
     }
     if (action === 'merge') {
       ask({
-        message: '将 ' + name + ' 合并到 ' + status.branch + '？无冲突时 Git 将直接完成合并。',
+        message: tr('git.confirmMerge', { name, branch: status.branch }),
         accept: () => void apply(request),
       })
     } else void apply(request)
@@ -257,7 +258,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
     }
     if (amend)
       ask({
-        message: '修订将替换最近一次提交 ' + status.head.slice(0, 8) + '，确定继续吗？',
+        message: tr('git.confirmAmend', { hash: status.head.slice(0, 8) }),
         accept: () => void apply(request),
       })
     else void apply(request)
@@ -290,27 +291,19 @@ export default function GitPanel({ wb, close, choose }: Props) {
         <div className="git-empty">
           <GitBranch size={32} />
           <strong>
-            {!git.available ? '打开本地 Git 仓库' : !ready ? '正在检查 Git…' : '当前项目还没有 Git 仓库'}
+            {!git.available ? tr('git.open') : !ready ? tr('git.checking') : tr('git.noRepo')}
           </strong>
-          {error ? (
-            <p role="alert">{error}</p>
-          ) : (
-            <p>
-              {!desktop
-                ? '版本控制需要在 Feather 桌面版中打开本地项目。'
-                : '请选择仓库根目录。所有提交都保留在本机。'}
-            </p>
-          )}
+          {error ? <p role="alert">{error}</p> : <p>{!desktop ? tr('git.desktop') : tr('git.root')}</p>}
           <div>
             {git.available && ready && !error && (
               <button className="primary" disabled={busy} onClick={() => void apply({ kind: 'init' })}>
-                初始化 Git 仓库
+                {tr('git.init')}
               </button>
             )}
             {desktop && (
               <button onClick={choose} disabled={busy}>
                 <FolderOpen size={16} />
-                打开项目…
+                {tr('file.openProjectDialog')}
               </button>
             )}
           </div>
@@ -320,8 +313,8 @@ export default function GitPanel({ wb, close, choose }: Props) {
           <div className="git-toolbar">
             <button
               className={'branch-select' + (branches ? ' chosen' : '')}
-              title={status.head ? '管理本地分支' : '首次提交后可管理分支'}
-              aria-label="管理本地分支"
+              title={status.head ? tr('git.manage') : tr('git.firstCommit')}
+              aria-label={tr('git.manage')}
               disabled={busy || !status.head || !!status.operation || !!conflicts.length}
               onClick={() => (branches ? setBranches(undefined) : void execute(showBranches))}
             >
@@ -329,7 +322,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
               <strong className="truncate">{status.branch}</strong>
               <ChevronDown size={13} />
             </button>
-            {status.operation && <span>{merge ? '合并中' : status.operation}</span>}
+            {status.operation && <span>{merge ? tr('git.merging') : status.operation}</span>}
             <span className="git-separator" />
             <button
               className={!log ? 'chosen' : ''}
@@ -338,7 +331,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
                 else if (isConflict) setHideList(false)
               }}
             >
-              更改 {changes.length}
+              {tr('git.changes')} {changes.length}
             </button>
             <button
               className={log ? 'chosen' : ''}
@@ -346,7 +339,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
               onClick={() => guard(() => void execute(history))}
             >
               <History size={14} />
-              历史
+              {tr('git.history')}
             </button>
             <div className="spacer" />
             <button
@@ -358,14 +351,14 @@ export default function GitPanel({ wb, close, choose }: Props) {
             >
               <Settings size={14} />
               {git.mode === 'off'
-                ? '自动操作'
+                ? tr('git.automation')
                 : git.mode === 'commit'
-                  ? '自动提交已开启'
-                  : '自动暂存已开启'}
+                  ? tr('git.autoCommitOn')
+                  : tr('git.autoStageOn')}
             </button>
             <Tool
               icon={RefreshCw}
-              label="刷新 Git"
+              label={tr('git.refresh')}
               disabled={busy}
               onClick={() => guard(() => void execute(reload))}
             />
@@ -375,7 +368,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
               {branches.length > 0 && (
                 <>
                   <select
-                    aria-label="本地分支"
+                    aria-label={tr('git.branches')}
                     value={other}
                     disabled={busy}
                     onChange={(e) => setOther(e.target.value)}
@@ -385,18 +378,18 @@ export default function GitPanel({ wb, close, choose }: Props) {
                     ))}
                   </select>
                   <button disabled={busy || !!unstored} onClick={() => changeBranch('switch')}>
-                    切换
+                    {tr('git.switch')}
                   </button>
                   <button disabled={busy || !!unstored} onClick={() => changeBranch('merge')}>
-                    合并到当前分支
+                    {tr('git.merge')}
                   </button>
                   <span className="git-separator" />
                 </>
               )}
               <input
                 value={newBranch}
-                aria-label="新分支名"
-                placeholder="新分支名"
+                aria-label={tr('git.branchName')}
+                placeholder={tr('git.branchName')}
                 onChange={(e) => setNewBranch(e.target.value)}
                 disabled={busy}
               />
@@ -405,44 +398,44 @@ export default function GitPanel({ wb, close, choose }: Props) {
                 onClick={() => changeBranch('create')}
               >
                 <Plus size={14} />
-                新建并切换
+                {tr('git.createBranch')}
               </button>
             </div>
           )}
           {options && (
             <div className="git-auto">
               <label>
-                本仓库保存后
+                {tr('git.afterSave')}
                 <select
-                  aria-label="保存后自动 Git 操作"
+                  aria-label={tr('git.onSave')}
                   value={git.mode}
                   onChange={(e) => git.setMode(e.target.value as AutoMode)}
                   disabled={busy}
                 >
-                  <option value="off">不执行 Git 操作</option>
-                  <option value="stage">自动暂存</option>
-                  <option value="commit">自动暂存并提交</option>
+                  <option value="off">{tr('git.noAction')}</option>
+                  <option value="stage">{tr('git.autoStage')}</option>
+                  <option value="commit">{tr('git.stageCommit')}</option>
                 </select>
               </label>
-              <small>仅处理 Feather 写入的文件。自动提交会合并 2.5 秒内的保存，遇到冲突时暂停。</small>
+              <small>{tr('git.autoHint')}</small>
             </div>
           )}
           {unstored > 0 && (
             <div className="git-note">
-              {unstored} 个文件未保存，对比使用磁盘内容。
+              {tr('git.unsavedCount', { count: unstored })}
               <button
                 disabled={busy}
                 onClick={() =>
                   guard(
                     () =>
                       void execute(async () => {
-                        if (!(await wb.saveAll())) throw Error('文件未能保存，请检查编辑器提示')
+                        if (!(await wb.saveAll())) throw Error(tr('git.saveFailed'))
                         await reload()
                       }),
                   )
                 }
               >
-                全部保存并刷新
+                {tr('git.saveRefresh')}
               </button>
             </div>
           )}
@@ -465,9 +458,9 @@ export default function GitPanel({ wb, close, choose }: Props) {
                   <div className="git-summary">
                     <button onClick={() => reset()}>
                       <ChevronLeft size={14} />
-                      返回更改
+                      {tr('git.back')}
                     </button>
-                    <small>最近 {log.length} 次提交</small>
+                    <small>{tr('git.recent', { count: log.length })}</small>
                   </div>
                   <div className="scroll git-log">
                     {log.map((row) => (
@@ -484,7 +477,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
                       </button>
                     ))}
                   </div>
-                  <div className="git-summary">提交中的文件 · {files.length}</div>
+                  <div className="git-summary">{tr('git.files', { count: files.length })}</div>
                   <div className="scroll">
                     {files.map((name) => (
                       <button
@@ -502,20 +495,26 @@ export default function GitPanel({ wb, close, choose }: Props) {
               ) : (
                 <>
                   <div className="git-summary">
-                    <span>{conflicts.length ? '待解决 ' + conflicts.length : '本地更改'}</span>
-                    <small>已暂存 {stagedFiles.length}</small>
+                    <span>
+                      {conflicts.length
+                        ? tr('git.unresolved') + ' ' + conflicts.length
+                        : tr('git.local')}
+                    </span>
+                    <small>
+                      {tr('git.staged')} {stagedFiles.length}
+                    </small>
                     <div className="spacer" />
                     <Tool
                       icon={Plus}
                       size={15}
-                      label="全部暂存"
+                      label={tr('git.stageAll')}
                       disabled={busy || !canSelect.length || !!conflicts.length}
                       onClick={() => void apply({ kind: 'stage', paths: canSelect.map((c) => c.path) })}
                     />
                     <Tool
                       icon={Minus}
                       size={15}
-                      label="全部取消暂存"
+                      label={tr('git.unstageAll')}
                       disabled={busy || !stagedFiles.length || !!conflicts.length}
                       onClick={() =>
                         void apply({ kind: 'unstage', paths: stagedFiles.map((c) => c.path) })
@@ -528,7 +527,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
                         {!c.conflict && !merge && (
                           <input
                             type="checkbox"
-                            aria-label={'提交 ' + c.path}
+                            aria-label={tr('git.commit') + ' ' + c.path}
                             checked={names.includes(c.path)}
                             onChange={() => {
                               selectedChanged()
@@ -557,11 +556,11 @@ export default function GitPanel({ wb, close, choose }: Props) {
                           <span className="truncate">{c.path}</span>
                           <small className={c.conflict ? 'danger' : staged(c) ? 'added' : ''}>
                             {c.conflict
-                              ? '冲突'
+                              ? tr('git.conflicts')
                               : staged(c)
                                 ? working(c)
-                                  ? '部分暂存'
-                                  : '已暂存'
+                                  ? tr('git.partial')
+                                  : tr('git.staged')
                                 : changeLabel(c)}
                           </small>
                         </button>
@@ -569,7 +568,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
                           <Tool
                             icon={Plus}
                             size={14}
-                            label={'暂存 ' + c.path}
+                            label={tr('git.stage') + ' ' + c.path}
                             disabled={busy}
                             onClick={() => guard(() => void apply({ kind: 'stage', paths: [c.path] }))}
                           />
@@ -578,7 +577,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
                           <Tool
                             icon={Minus}
                             size={14}
-                            label={'取消暂存 ' + c.path}
+                            label={tr('git.unstage') + ' ' + c.path}
                             disabled={busy}
                             onClick={() => guard(() => void apply({ kind: 'unstage', paths: [c.path] }))}
                           />
@@ -588,13 +587,13 @@ export default function GitPanel({ wb, close, choose }: Props) {
                     {!changes.length && (
                       <div className="git-quiet">
                         <Check size={16} />
-                        工作区干净
+                        {tr('git.clean')}
                       </div>
                     )}
                   </div>
                   <div className="git-commit">
                     <div className="git-options">
-                      <label title="仅提交已暂存内容，保留未暂存修改">
+                      <label title={tr('git.onlyHint')}>
                         <input
                           type="checkbox"
                           checked={indexOnly}
@@ -604,7 +603,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
                             setChecked((indexOnly ? canSelect : stagedFiles).map((c) => c.path))
                           }}
                         />
-                        仅暂存区
+                        {tr('git.only')}
                       </label>
                       <label title={status.last}>
                         <input
@@ -613,17 +612,17 @@ export default function GitPanel({ wb, close, choose }: Props) {
                           disabled={!status.head || !!status.operation}
                           onChange={toggleAmend}
                         />
-                        修订上次提交
+                        {tr('git.amendLast')}
                       </label>
                     </div>
                     <textarea
-                      aria-label="提交说明"
+                      aria-label={tr('git.message')}
                       value={message}
                       onChange={(e) => {
                         setMessage(e.target.value)
                         git.draft = e.target.value
                       }}
-                      placeholder="提交说明"
+                      placeholder={tr('git.message')}
                       onKeyDown={(e) => {
                         if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing)
                           commit()
@@ -631,16 +630,16 @@ export default function GitPanel({ wb, close, choose }: Props) {
                     />
                     <small>
                       {locked
-                        ? '请在终端完成 ' + status.operation
+                        ? tr('git.terminal', { operation: status.operation })
                         : conflicts.length
-                          ? '先解决全部冲突'
+                          ? tr('git.resolveFirst')
                           : indexOnly
-                            ? '提交暂存区内容'
-                            : '自动暂存并提交勾选文件的全部更改'}
+                            ? tr('git.commitStaged')
+                            : tr('git.commitSelected')}
                     </small>
                     <button className="primary" disabled={!canCommit} onClick={commit}>
                       <GitCommitHorizontal size={16} />
-                      {amend ? '修订提交' : merge ? '完成合并' : '提交'}
+                      {amend ? tr('git.amend') : merge ? tr('git.finish') : tr('git.commit')}
                       {names.length ? ' (' + names.length + ')' : ''}
                     </button>
                   </div>
@@ -651,7 +650,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
               {!path ? (
                 <div className="git-empty">
                   <FileDiff size={30} />
-                  {log ? '暂无提交' : '没有待比较的文件'}
+                  {log ? tr('git.empty') : tr('git.noDiff')}
                 </div>
               ) : (
                 <>
@@ -659,12 +658,16 @@ export default function GitPanel({ wb, close, choose }: Props) {
                     {isConflict && (
                       <Tool
                         icon={PanelLeft}
-                        label={hideList ? '显示更改列表' : '隐藏更改列表'}
+                        label={hideList ? tr('git.show') : tr('git.hide')}
                         size={16}
                         onClick={() => setHideList(!hideList)}
                       />
                     )}
-                    {isConflict && hideList && <small>待解决 {conflicts.length}</small>}
+                    {isConflict && hideList && (
+                      <small>
+                        {tr('git.unresolved')} {conflicts.length}
+                      </small>
+                    )}
                     <FileIcon path={path} />
                     <strong className="truncate" title={path}>
                       {path}
@@ -682,7 +685,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
                             (m === 'staged' && !staged(file)) || (m === 'working' && !working(file))
                           }
                         >
-                          {['全部', '已暂存', '未暂存'][i]}
+                          {[tr('filter.all'), tr('git.staged'), tr('git.unstaged')][i]}
                         </button>
                       ))}
                     {revision && <kbd>{revision.hash.slice(0, 8)}</kbd>}
@@ -690,7 +693,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
                   {diffError ? (
                     <div className="git-empty">{diffError}</div>
                   ) : !diff ? (
-                    <div className="git-empty">正在读取版本…</div>
+                    <div className="git-empty">{tr('git.reading')}</div>
                   ) : canResolve ? (
                     <ConflictEditor
                       key={path}
@@ -730,7 +733,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
           <div role="alertdialog">
             <strong>{question.message}</strong>
             <footer>
-              <button onClick={() => ask(undefined)}>取消</button>
+              <button onClick={() => ask(undefined)}>{tr('action.cancel')}</button>
               <button
                 className="primary"
                 onClick={() => {
@@ -738,7 +741,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
                   question.accept()
                 }}
               >
-                确认
+                {tr('action.confirm')}
               </button>
             </footer>
           </div>

@@ -1,5 +1,5 @@
 import type { SyntaxNodeRef } from '@lezer/common'
-import type { Issue } from './model'
+import type { JavaProblem } from './model'
 
 // Offline fallback for the browser and desktops without a JDK. Only diagnose
 // literal initializers with a known destination, never infer an expression's type.
@@ -12,13 +12,13 @@ const literals: Record<string, string> = {
   null: 'null',
 }
 
-export function javaIssue(ref: SyntaxNodeRef, text: string): Issue | undefined {
+export function javaIssue(ref: SyntaxNodeRef, text: string): JavaProblem | undefined {
   if (ref.type.isError) {
     const from = Math.min(ref.from, Math.max(0, text.length - 1))
     return {
       from,
       to: Math.min(text.length, Math.max(from + 1, ref.to)),
-      message: 'Java 语法错误，检查表达式、分号或括号',
+      code: 'java.syntax',
       severity: 'error',
     }
   }
@@ -39,7 +39,9 @@ export function javaIssue(ref: SyntaxNodeRef, text: string): Issue | undefined {
     return {
       from: value.from,
       to: value.to,
-      message: `类型不兼容，不能将 ${actual} 转换为 ${expected}`,
+      code: 'java.incompatible',
+      actual,
+      expected,
       severity: 'error',
     }
 }

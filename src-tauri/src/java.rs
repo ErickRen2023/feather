@@ -1,4 +1,5 @@
 //! Lazy, bounded javac process. The native registry supplies the JDK and release.
+use crate::i18n::tr;
 use crate::java_settings::{Profile, JAVA};
 use serde::Serialize;
 use std::{
@@ -42,7 +43,7 @@ fn number(reader: &mut impl Read) -> io::Result<u32> {
 fn string(reader: &mut impl Read) -> io::Result<String> {
     let len = number(reader)? as usize;
     if len > 5 * 1024 * 1024 {
-        return Err(io::Error::other("Java 响应过大"));
+        return Err(io::Error::other(tr("java.response")));
     }
     let mut bytes = vec![0; len];
     reader.read_exact(&mut bytes)?;
@@ -54,7 +55,7 @@ fn report(reader: &mut impl Read) -> io::Result<Report> {
         return Err(io::Error::other(string(reader)?));
     }
     if count > 100 {
-        return Err(io::Error::other("Java 诊断格式错误"));
+        return Err(io::Error::other(tr("java.badDiagnostic")));
     }
     let mut issues = Vec::new();
     for _ in 0..count {
@@ -82,7 +83,7 @@ fn report(reader: &mut impl Read) -> io::Result<Report> {
 fn read_releases(reader: &mut impl Read) -> io::Result<Vec<u16>> {
     let count = number(reader)?;
     if !(1..=128).contains(&count) {
-        return Err(io::Error::other("无法识别该 JDK 支持的 Java 标准"));
+        return Err(io::Error::other(tr("java.unknown")));
     }
     (0..count)
         .map(|_| u16::try_from(number(reader)?).map_err(io::Error::other))
@@ -201,12 +202,17 @@ impl Service {
             || text.len() > 2_000_000
             || pos.is_some_and(|n| n > text.len() as u32)
         {
-            return Err("Java 请求无效".into());
+            return Err(tr("java.invalid").into());
         }
         let mut data = Vec::new();
         data.extend_from_slice(&pos.unwrap_or(u32::MAX).to_be_bytes());
         data.extend_from_slice(&u32::from(jdk.release.unwrap_or(0)).to_be_bytes());
-        for part in [project.and_then(Path::to_str).unwrap_or(""), path, text] {
+        for part in [
+            crate::i18n::locale(),
+            project.and_then(Path::to_str).unwrap_or(""),
+            path,
+            text,
+        ] {
             data.extend_from_slice(&(part.len() as u32).to_be_bytes());
             data.extend_from_slice(part.as_bytes());
         }
@@ -215,17 +221,17 @@ impl Service {
                 .release
                 .is_some_and(|release| !process.releases.contains(&release))
             {
-                return Err("当前 JDK 已不支持所选标准，请在「Java 语言设置」中重新选择".into());
+                return Err(tr("java.unsupported").into());
             }
             process
                 .request
                 .send(data)
-                .map_err(|_| "Java 解析器已退出".to_string())?;
+                .map_err(|_| tr("java.exited").to_string())?;
             process
                 .reply
                 .recv_timeout(Duration::from_secs(15))
-                .map_err(|e| format!("Java 解析器未响应：{e}"))?
-                .map_err(|e| format!("Java 解析失败：{e}"))
+                .map_err(|e| tr("java.timeout").replace("{e}", &e.to_string()))?
+                .map_err(|e| tr("java.failed").replace("{e}", &e.to_string()))
         })
     }
 
@@ -242,7 +248,7 @@ impl Service {
         if slot.as_ref().is_none_or(|p| p.home != home) {
             *slot = Some(
                 Process::launch(home, Arc::downgrade(&self.0))
-                    .map_err(|e| format!("无法启动 JDK：{e}"))?,
+                    .map_err(|e| tr("java.start").replace("{e}", &e.to_string()))?,
             );
         }
         let result = run(slot.as_ref().unwrap());

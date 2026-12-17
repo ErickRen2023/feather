@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n'
 import { memo, useLayoutEffect, useRef } from 'react'
 import { EditorState, Compartment, Prec, RangeSet } from '@codemirror/state'
 import {
@@ -20,7 +21,14 @@ import {
   toggleComment,
 } from '@codemirror/commands'
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from '@codemirror/language'
-import { openSearchPanel, searchKeymap, highlightSelectionMatches, search } from '@codemirror/search'
+import {
+  openSearchPanel,
+  closeSearchPanel,
+  searchPanelOpen,
+  searchKeymap,
+  highlightSelectionMatches,
+  search,
+} from '@codemirror/search'
 import { lintKeymap, setDiagnostics } from '@codemirror/lint'
 import {
   closeBrackets,
@@ -38,7 +46,8 @@ import type { Bookmark, BookmarkDigit } from '../workspace/bookmarks'
 import { stickyHeaders } from './sticky'
 import { minimap, minimapRefresh } from './minimap'
 
-const lang = new Compartment(),
+const languageUI = new Compartment(),
+  lang = new Compartment(),
   prefs = new Compartment(),
   markers = new Compartment()
 const marker = new (class extends GutterMarker {
@@ -46,6 +55,7 @@ const marker = new (class extends GutterMarker {
 })()
 class NumberedBookmark extends GutterMarker {
   elementClass = 'cm-bookmarked cm-numbered'
+  readonly title = tr('bookmark.numbered')
   constructor(
     readonly line: number,
     readonly digit: BookmarkDigit,
@@ -53,13 +63,13 @@ class NumberedBookmark extends GutterMarker {
     super()
   }
   eq(other: NumberedBookmark) {
-    return this.line === other.line && this.digit === other.digit
+    return this.line === other.line && this.digit === other.digit && this.title === other.title
   }
   toDOM() {
     const number = document.createElement('span')
     number.textContent = String(this.line)
     number.dataset.digit = String(this.digit)
-    number.title = '数字书签 ' + this.digit
+    number.title = this.title + ' ' + this.digit
     return number
   }
 }
@@ -75,22 +85,44 @@ function preferences(wb: Workbench, path: string, settings: Settings, library = 
     settings.minimap ? minimap : [],
   ]
 }
-const phrases: Record<string, string> = {
-  Find: '查找',
-  Replace: '替换',
-  next: '下一个',
-  previous: '上一个',
-  all: '全部',
-  'match case': '区分大小写',
-  'by word': '全词',
-  regexp: '正则表达式',
-  replace: '替换',
-  'replace all': '全部替换',
-  close: '关闭',
-  'current match': '当前匹配',
-  'fold line': '折叠行',
-  'unfold line': '展开行',
-  'on line': '行',
+function editorLanguage() {
+  return [
+    EditorView.contentAttributes.of({
+      lang: locale(),
+      'aria-label': tr('editor.label'),
+      spellcheck: 'false',
+    }),
+    EditorState.phrases.of({
+      Find: tr('search.find'),
+      Replace: tr('search.replace'),
+      next: tr('search.next'),
+      previous: tr('search.previous'),
+      all: tr('filter.all'),
+      'match case': tr('search.case'),
+      'by word': tr('search.word'),
+      regexp: tr('search.regex'),
+      replace: tr('search.replace'),
+      'replace all': tr('search.replaceAll'),
+      close: tr('action.close'),
+      'current match': tr('search.current'),
+      'Fold line': tr('editor.fold'),
+      'Unfold line': tr('editor.unfold'),
+      'on line': tr('editor.onLine'),
+      Completions: tr('editor.completions'),
+      'Folded lines': tr('editor.folded'),
+      'Unfolded lines': tr('editor.unfolded'),
+      'folded code': tr('editor.foldedCode'),
+      unfold: tr('editor.unfoldAction'),
+      to: tr('editor.to'),
+      Diagnostics: tr('editor.diagnostics'),
+      'No diagnostics': tr('editor.noDiagnostics'),
+      'Go to line': tr('editor.goToLine'),
+      go: tr('bookmark.jump'),
+      'replaced $ matches': tr('editor.replaced'),
+      'replaced match on line $': tr('editor.replacedLine'),
+      'Control character': tr('editor.control'),
+    }),
+  ]
 }
 type Props = {
   wb: Workbench
@@ -102,6 +134,7 @@ type Props = {
 }
 export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, group, onMenu }: Props) {
   const host = useRef<HTMLDivElement>(null)
+  const language = locale()
   useLayoutEffect(() => {
     const revision = b.reload
     const saved = group.positions.get(b)
@@ -111,7 +144,7 @@ export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, gro
       EditorState.create({
         doc: b.text,
         extensions: [
-          EditorState.phrases.of(phrases),
+          languageUI.of(editorLanguage()),
           b.library
             ? [
                 EditorState.readOnly.of(true),
@@ -158,7 +191,6 @@ export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, gro
             ...lintKeymap,
             indentWithTab,
           ]),
-          EditorView.contentAttributes.of({ 'aria-label': '代码编辑器', spellcheck: 'false' }),
           EditorView.domEventObservers({
             compositionstart: () => wb.composition(b, true),
             compositionend: () => wb.composition(b, false),
@@ -191,6 +223,20 @@ export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, gro
   }, [b, wb, group])
   useLayoutEffect(() => {
     const view = group.view
+    if (!view || view.contentDOM.lang === language) return
+    // CodeMirror creates its search controls once. Rebuild just the panel,
+    // preserving the document, undo history, query and settings dialog focus.
+    const searchOpen = searchPanelOpen(view.state)
+    const focused = document.activeElement
+    if (searchOpen) closeSearchPanel(view)
+    view.dispatch({ effects: languageUI.reconfigure(editorLanguage()) })
+    if (searchOpen) {
+      openSearchPanel(view)
+      if (focused instanceof HTMLElement && focused.isConnected) focused.focus({ preventScroll: true })
+    }
+  }, [b, group, language])
+  useLayoutEffect(() => {
+    const view = group.view
     if (view) view.dispatch({ effects: prefs.reconfigure(preferences(wb, b.path, settings, b.library)) })
   }, [
     b,
@@ -216,7 +262,7 @@ export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, gro
         if (active && group.view === view) view.dispatch({ effects: lang.reconfigure(support) })
       })
       .catch(() => {
-        if (active) wb.alert('未能加载 ' + plugin.id + ' 插件')
+        if (active) wb.alert(tr('plugin.failed', { name: plugin.id }))
       })
     return () => {
       active = false
@@ -231,7 +277,7 @@ export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, gro
         (digit === undefined ? marker : new NumberedBookmark(line, digit)).range(from),
       )
     view.dispatch({ effects: markers.reconfigure(lineNumberMarkers.of(RangeSet.of(ranges, true))) })
-  }, [b, wb, marks])
+  }, [b, wb, marks, language])
   useLayoutEffect(() => {
     const view = group.view
     view?.requestMeasure()

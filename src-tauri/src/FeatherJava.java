@@ -60,10 +60,11 @@ class FeatherJava {
                 return;
             }
             int release = input.readInt();
+            Locale locale = Locale.forLanguageTag(read(input));
             String root = read(input), path = read(input), text = read(input);
             ByteArrayOutputStream response = new ByteArrayOutputStream();
             try {
-                analyze(root, path, text, pos, release, new DataOutputStream(response));
+                analyze(root, path, text, pos, release, locale, new DataOutputStream(response));
                 response.writeTo(output);
             } catch (Exception | StackOverflowError e) {
                 output.writeInt(-1);
@@ -80,7 +81,7 @@ class FeatherJava {
         };
     }
 
-    static void analyze(String root, String path, String text, int pos, int release, DataOutputStream out) throws Exception {
+    static void analyze(String root, String path, String text, int pos, int release, Locale locale, DataOutputStream out) throws Exception {
         JavaFileObject file = source(path, text);
         List<Diagnostic<? extends JavaFileObject>> issues = new ArrayList<>();
         DiagnosticListener<JavaFileObject> listener = d -> {
@@ -102,7 +103,7 @@ class FeatherJava {
                 int end = (int) Math.min(text.length(), Math.max(start + 1, d.getEndPosition()));
                 out.writeInt(start);
                 out.writeInt(end);
-                write(out, d.getMessage(Locale.SIMPLIFIED_CHINESE));
+                write(out, d.getMessage(locale));
             }
             if (pos >= 0) {
                 Trees trees = Trees.instance(task);

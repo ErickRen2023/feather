@@ -91,7 +91,7 @@ it('pairs an interface method with its TypeScript implementation without listing
   )
   const matches = hits.filter((h) => h.path === 'job.ts' && h.from === impl.indexOf('run()'))
   expect(matches).toHaveLength(1)
-  expect(matches[0].relation).toBe('实现')
+  expect(matches[0].relation).toBe('related.implementation')
 })
 
 describe('absolute paths from canonical desktop roots', () => {

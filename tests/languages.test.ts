@@ -142,12 +142,19 @@ describe('Java diagnostics without a local compiler', () => {
     const bad = 'class Station { /* 上海 🌏 */ String a = 1; }'
     const from = bad.indexOf('1')
     expect(check(bad)).toEqual([
-      { from, to: from + 1, message: expect.stringMatching(/int.*String/), severity: 'error' },
+      {
+        from,
+        to: from + 1,
+        code: 'java.incompatible',
+        actual: 'int',
+        expected: 'String',
+        severity: 'error',
+      },
     ])
     expect(check(bad.replace('1', '"1"'))).toEqual([])
   })
   it('reports syntax errors and skips comments, arrays and non-literal expressions', () => {
-    expect(check('class Station { int x = ; }')[0].message).toContain('语法')
+    expect(check('class Station { int x = ; }')[0]).toHaveProperty('code', 'java.syntax')
     expect(check('class Station { int x = 1 }').length).toBeGreaterThan(0)
     expect(
       check(

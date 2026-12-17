@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use crate::i18n::tr;
 
 mod git;
+mod i18n;
 mod java;
 mod java_settings;
 #[cfg(target_os = "macos")]
@@ -27,8 +29,18 @@ impl ActiveProject {
             .as_ref()
             .filter(|p| p.id == id)
             .cloned()
-            .ok_or_else(|| "项目已切换，请重新打开。".into())
+            .ok_or_else(|| tr("project.changed").into())
     }
+}
+
+#[tauri::command]
+fn set_language(_app: tauri::AppHandle, locale: String) -> Result<(), String> {
+    if i18n::select(&locale) {
+        #[cfg(target_os = "macos")]
+        _app.set_menu(menu::build(&_app).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -49,9 +61,9 @@ async fn choose_project(
             supplied
         } else {
             let mut dialog = app.dialog().file().set_title(if single {
-                "打开文件"
+                tr("file.open")
             } else {
-                "打开项目文件夹"
+                tr("project.choose")
             });
             if let Some(window) = app.get_webview_window("main") {
                 dialog = dialog.set_parent(&window);
@@ -171,7 +183,7 @@ async fn java_jdk(
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         let selected = if matches!(request, java_settings::Request::Add) {
-            let mut picker = app.dialog().file().set_title("选择 JDK 主目录");
+            let mut picker = app.dialog().file().set_title(tr("java.chooseHome"));
             if let Some(window) = app.get_webview_window("main") {
                 picker = picker.set_parent(&window);
             }
@@ -292,6 +304,7 @@ fn main() {
         .manage(ActiveProject::default())
         .manage(java::Service::default())
         .invoke_handler(tauri::generate_handler![
+            set_language,
             titlebar_metrics,
             java_jdk,
             java_analyze,

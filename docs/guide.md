@@ -6,6 +6,12 @@ Feather 在本机索引项目，提供代码补全、定义和引用跳转、分
 
 ![Feather 主界面](feather.png)
 
+## 界面语言（开发版）
+
+打开右上角的齿轮，进入「常规 → 界面语言」（General → Interface language），选择简体中文、English 或「跟随系统」。设置会自动保存，切换时无需重启，正在编辑的文件和撤销记录都会保留。
+
+「跟随系统」按系统或浏览器的首选语言顺序匹配。中文使用简体中文，其余没有匹配的情况使用英文。文件内容、项目名称和用户自定义的名称保持原样。系统对话框中的系统按钮、Git 和第三方编译器的原始消息可能使用各自的语言。
+
 ## 打开与试用
 
 [下载 macOS 通用版](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.1/Feather-beta-0.0.1-macOS-universal.zip)，解压并将 `Feather.app` 拖入「应用程序」。支持 Apple 芯片和 Intel Mac，需 macOS 13 或更高版本。测试版采用临时签名，未经 Apple 公证。

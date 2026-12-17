@@ -29,13 +29,16 @@ export type SymbolInfo = Location & {
 }
 export type Suggestion = { label: string; type: string; detail?: string; boost?: number }
 export type Issue = { from: number; to: number; message: string; severity: 'error' | 'warning' }
+// Cache language-neutral data in the worker and translate when presenting diagnostics.
+export type JavaProblem = Omit<Issue, 'message'> &
+  ({ code: 'java.syntax' } | { code: 'java.incompatible'; actual: string; expected: string })
 export type RequestMap = {
   related: import('./related').RelatedHit[]
   resolve: SymbolInfo | undefined
   definition: Location[]
   references: Location[]
   complete: Suggestion[]
-  inspect: { symbols: SymbolInfo[]; issues: Issue[] }
+  inspect: { symbols: SymbolInfo[]; issues: (Issue | JavaProblem)[] }
   outline: SymbolInfo[]
   hover: string
   symbols: SymbolInfo[]

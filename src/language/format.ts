@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import type { Workbench, Buffer } from '../workspace/workbench'
 import { pluginFor } from './plugins'
 
@@ -14,13 +15,13 @@ async function formattedSource(request: FormatRequest) {
   let timer: number | undefined
   try {
     return await new Promise<string>((resolve, reject) => {
-      timer = window.setTimeout(() => reject(new Error('格式化超时')), 20000)
+      timer = window.setTimeout(() => reject(new Error(tr('format.timeout'))), 20000)
       worker.onmessage = ({ data }) => {
         if (data.ready) return worker.postMessage(request)
         if (typeof data.formatted === 'string') resolve(data.formatted)
-        else reject(new Error(data.error || '无法解析文件'))
+        else reject(new Error(data.error || tr('format.parse')))
       }
-      worker.onerror = (event) => reject(new Error(event.message || '无法加载格式化工具'))
+      worker.onerror = (event) => reject(new Error(event.message || tr('format.load')))
     })
   } finally {
     window.clearTimeout(timer)
@@ -33,7 +34,7 @@ export async function formatDocument(wb: Workbench) {
   const b = wb.active,
     view = wb.editor,
     language = formatter(wb, b)
-  if (!b || !view || !language) return wb.alert('请打开启用了语言支持的 Java 或 Go 源文件')
+  if (!b || !view || !language) return wb.alert(tr('format.support'))
   if (pending.has(b) || view.composing) return
   pending.add(b)
   const doc = view.state.doc
@@ -44,9 +45,9 @@ export async function formatDocument(wb: Workbench) {
       import('@codemirror/merge'),
     ])
     if (wb.active !== b || view !== wb.editor || !formatter(wb, b)) return
-    if (view.state.doc !== doc || view.composing) return wb.alert('内容已变化，请重新格式化')
-    if (formatted === text) return wb.alert('代码已符合格式')
-    if (!formatted.trim() && text.trim()) throw new Error('格式化结果为空')
+    if (view.state.doc !== doc || view.composing) return wb.alert(tr('format.stale'))
+    if (formatted === text) return wb.alert(tr('format.unchanged'))
+    if (!formatted.trim() && text.trim()) throw new Error(tr('format.empty'))
     // Apply one undoable transaction. Mapping only changed ranges keeps bookmarks and the caret in place.
     const changes = diff(text, formatted, { timeout: 50 }).map(({ fromA, toA, fromB, toB }) => ({
       from: fromA,
@@ -56,7 +57,7 @@ export async function formatDocument(wb: Workbench) {
     view.dispatch({ changes, userEvent: 'input.format' })
     view.focus()
   } catch (error) {
-    wb.alert('格式化失败 · ' + String(error).slice(0, 240))
+    wb.alert(tr('format.failed') + ' ' + String(error).slice(0, 240))
   } finally {
     pending.delete(b)
   }

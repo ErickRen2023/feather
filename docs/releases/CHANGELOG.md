@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Interface language
+
+- Feather follows your system language. Choose **English** or **简体中文** in **Editor Settings → General → Interface language**. Menus and editor controls update immediately. Your choice is saved across restarts.
+
 ### Editing
 
 - **[Markdown preview](../markdown.png)** — The source and preview open side by side. Scroll either pane and the other follows. You can pause syncing or show just the source or preview.

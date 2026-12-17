@@ -1,3 +1,5 @@
+import { EditorState } from '@codemirror/state'
+import { tr } from '../i18n'
 import { syntaxTree } from '@codemirror/language'
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import { highlightTree } from '@lezer/highlight'
@@ -33,7 +35,12 @@ export const stickyHeaders = ViewPlugin.fromClass(
       this.schedule()
     }
     update(u: ViewUpdate) {
-      if (u.docChanged || u.geometryChanged || syntaxTree(u.startState) !== syntaxTree(u.state))
+      if (
+        u.startState.facet(EditorState.phrases) !== u.state.facet(EditorState.phrases) ||
+        u.docChanged ||
+        u.geometryChanged ||
+        syntaxTree(u.startState) !== syntaxTree(u.state)
+      )
         this.key = ''
       if (u.viewportChanged || !this.key) this.schedule()
     }
@@ -85,7 +92,7 @@ export const stickyHeaders = ViewPlugin.fromClass(
           )
           if (index < end) code.append(doc.sliceString(index, end))
           button.append(no, code)
-          button.title = '跳转到第 ' + line.number + ' 行'
+          button.title = tr('nav.line', { number: line.number })
           button.onmousedown = (e) => e.preventDefault()
           button.onclick = () => {
             v.dispatch({

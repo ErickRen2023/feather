@@ -1,3 +1,4 @@
+import { tr, locale, type Locale } from '../i18n'
 import { useState, useEffect, useLayoutEffect, memo, useMemo, useRef } from 'react'
 import {
   ChevronRight,
@@ -20,6 +21,7 @@ import { hint, type Keymap } from '../input/keymap'
 import { fileName, parent, type Location } from '../language/model'
 
 type TreeProps = {
+  language: Locale
   wb: Workbench
   entries: Entry[]
   active?: string
@@ -57,7 +59,7 @@ const Tree = memo(function Tree({ wb, entries, active, modified, expanded, openM
   }, [active])
   const changed = modified.split('\n')
   return (
-    <div className="tree scroll" role="tree" ref={container} aria-label="项目文件">
+    <div className="tree scroll" role="tree" ref={container} aria-label={tr('project.files')}>
       {rows.map(({ item: { folder, path }, depth }) => {
         const open = wb.expanded.has(path)
         return (
@@ -87,7 +89,9 @@ const Tree = memo(function Tree({ wb, entries, active, modified, expanded, openM
             </span>
             {folder ? <DirIcon open={open} root={!path} /> : <FileIcon path={path} />}
             <span className="truncate">{fileName(path) || wb.project.name}</span>
-            {!path && wb.project.mode === 'example' && <span className="demo-badge">示例</span>}
+            {!path && wb.project.mode === 'example' && (
+              <span className="demo-badge">{tr('project.demo')}</span>
+            )}
             {path && changed.includes(path) && <span className="dot" />}
           </button>
         )
@@ -115,9 +119,9 @@ export function ResultRow({
           <span className="truncate">{hit.path}</span>
           <small>{hit.to > hit.from ? number + ':' + column : (hit.line ?? number)}</small>
         </span>
-        <code className="truncate">{line || '空行'}</code>
+        <code className="truncate">{line || tr('bookmark.emptyLine')}</code>
       </button>
-      {remove && <Tool icon={X} label="移除书签" onClick={remove} size={14} />}
+      {remove && <Tool icon={X} label={tr('bookmark.remove')} onClick={remove} size={14} />}
     </div>
   )
 }
@@ -154,7 +158,12 @@ export function Sidebar({ wb, choose, openMenu, query, setQuery, keymap, pickBoo
     }
   }, [wb.panel])
   if (!wb.panel) return null
-  const titles = { project: '项目', search: '全局搜索', structure: '文件结构', bookmarks: '书签' }
+  const titles = {
+    project: tr('panel.project'),
+    search: tr('panel.search'),
+    structure: tr('panel.structure'),
+    bookmarks: tr('panel.bookmarks'),
+  }
   return (
     <aside className="sidebar">
       <div className="side-heading">
@@ -162,13 +171,24 @@ export function Sidebar({ wb, choose, openMenu, query, setQuery, keymap, pickBoo
         <div className="spacer" />
         {wb.panel === 'project' && (
           <>
-            <Tool icon={FolderOpen} label={'打开项目  ' + hint(keymap, 'open')} onClick={choose} />
-            {!wb.project.single && <Tool icon={Plus} label="新建" onClick={(e) => openMenu(e, '')} />}
-            <Tool icon={RefreshCw} size={15} label="刷新项目" onClick={() => void wb.refresh()} />
+            <Tool
+              icon={FolderOpen}
+              label={tr('file.openProject') + '  ' + hint(keymap, 'open')}
+              onClick={choose}
+            />
+            {!wb.project.single && (
+              <Tool icon={Plus} label={tr('file.newItem')} onClick={(e) => openMenu(e, '')} />
+            )}
+            <Tool
+              icon={RefreshCw}
+              size={15}
+              label={tr('project.refresh')}
+              onClick={() => void wb.refresh()}
+            />
             {!wb.project.single && (
               <Tool
                 icon={ChevronsDownUp}
-                label="全部折叠"
+                label={tr('project.collapse')}
                 onClick={() => {
                   wb.expanded.clear()
                   wb.expanded.add('')
@@ -182,16 +202,17 @@ export function Sidebar({ wb, choose, openMenu, query, setQuery, keymap, pickBoo
           <>
             <Tool
               icon={Search}
-              label={'快速跳转书签 ' + hint(keymap, 'bookmarkList')}
+              label={tr('bookmark.quick') + ' ' + hint(keymap, 'bookmarkList')}
               onClick={pickBookmark}
             />
-            <Tool icon={Bookmark} label="切换当前行书签" onClick={() => wb.bookmark()} />
+            <Tool icon={Bookmark} label={tr('bookmark.toggle')} onClick={() => wb.bookmark()} />
           </>
         )}
-        <Tool icon={Minus} label="隐藏侧栏" onClick={() => wb.toggle(wb.panel!)} />
+        <Tool icon={Minus} label={tr('panel.hide')} onClick={() => wb.toggle(wb.panel!)} />
       </div>
       {wb.panel === 'project' && (
         <Tree
+          language={locale()}
           wb={wb}
           entries={wb.project.entries}
           expanded={[...wb.expanded].join('\n')}
@@ -208,23 +229,23 @@ export function Sidebar({ wb, choose, openMenu, query, setQuery, keymap, pickBoo
           <div className="side-input">
             <Search size={16} />
             <input
-              aria-label="全局搜索"
+              aria-label={tr('panel.search')}
               value={query}
               ref={input}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索项目内容"
+              placeholder={tr('search.project')}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && matches[0]) void wb.open(matches[0].path, matches[0])
               }}
             />
-            <Tool label="区分大小写" active={sensitive} onClick={() => setSensitive(!sensitive)}>
+            <Tool label={tr('search.case')} active={sensitive} onClick={() => setSensitive(!sensitive)}>
               Aa
             </Tool>
           </div>
           <div className="side-note">
             {query
-              ? matches.length + (matches.length === 150 ? '+' : '') + ' 个匹配结果'
-              : wb.documents.size + ' 个已索引文件'}
+              ? tr('search.matches', { count: matches.length + (matches.length === 150 ? '+' : '') })
+              : tr('search.indexed', { count: wb.documents.size })}
           </div>
           <div className="scroll">
             {matches.map((hit) => (
@@ -241,12 +262,12 @@ export function Sidebar({ wb, choose, openMenu, query, setQuery, keymap, pickBoo
             </div>
           )}
           <Outline key={wb.active?.path} wb={wb} symbols={wb.symbols} />
-          {!wb.symbols.length && <div className="side-note">当前文件没有可显示的符号</div>}
+          {!wb.symbols.length && <div className="side-note">{tr('outline.empty')}</div>}
         </div>
       )}
       {wb.panel === 'bookmarks' && (
         <div className="scroll">
-          {!wb.bookmarks.length && <div className="side-note">右键点击行号可添加书签</div>}
+          {!wb.bookmarks.length && <div className="side-note">{tr('bookmark.help')}</div>}
           {wb.bookmarks.map((hit, i) => (
             <ResultRow wb={wb} key={i} hit={hit} remove={() => wb.removeBookmark(hit)} />
           ))}

@@ -2,6 +2,8 @@
 // commands as the desktop webview with a temporary folder supplied by the test.
 #[path = "../src/git.rs"]
 mod git;
+#[path = "../src/i18n.rs"]
+mod i18n;
 #[path = "../src/java.rs"]
 mod java;
 #[path = "../src/java_settings.rs"]
@@ -11,11 +13,13 @@ mod project;
 use serde_json::{json, Value};
 
 fn handle(input: Value) -> Result<Value, String> {
+    i18n::select(input["locale"].as_str().unwrap_or("en"));
     let dir = std::env::args_os().nth(1).expect("test repository");
     let root = project::Root::new(dir.into(), false)?;
     let config = root.directory()?.join(".test-jdk");
     let path = input["path"].as_str().unwrap_or_default();
     let output = match input["cmd"].as_str().unwrap_or_default() {
+        "set_language" => Value::Null,
         "list_project" | "choose_project" => json!(root.list()?),
         "open_example" => {
             root.seed_example(

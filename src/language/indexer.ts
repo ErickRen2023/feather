@@ -1,6 +1,13 @@
 import type { SyntaxNode } from '@lezer/common'
 import { javaIssue } from './javaIssues'
-import { family, fileName, type Issue, type Location, type Suggestion, type SymbolInfo } from './model'
+import {
+  family,
+  fileName,
+  type JavaProblem,
+  type Location,
+  type Suggestion,
+  type SymbolInfo,
+} from './model'
 import { parserFor } from './parsers'
 
 const scopeKinds =
@@ -10,7 +17,7 @@ const classKinds =
 const idKinds =
   /^(VariableName|VariableDefinition|PropertyName|PropertyDefinition|Identifier|FieldIdentifier|TypeIdentifier|Definition|TypeName|TypeDefinition|FieldName|DefName|BoundIdentifier|ScopeIdentifier)$/
 type Token = { name: string; from: number; to: number; declaration?: boolean }
-export type Indexed = { symbols: SymbolInfo[]; tokens: Token[]; issues?: Issue[] }
+export type Indexed = { symbols: SymbolInfo[]; tokens: Token[]; issues?: JavaProblem[] }
 const keywords: Record<string, string> = {
   py: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None not or pass raise return True try while with yield print len range enumerate int float list dict set tuple str zip sum min max sorted isinstance open input',
   java: 'abstract boolean break case catch char class public private protected static final void int float long double String new return throws extends super implements null if else for while switch this try true false System Override interface import package',
@@ -165,7 +172,7 @@ export function indexText(path: string, text: string): Indexed {
     })
     return { symbols, tokens }
   }
-  const issues: Issue[] = []
+  const issues: JavaProblem[] = []
   const fields = new Map<SymbolInfo, string>()
   let importEnd = 0
   parser.parse(text).iterate({

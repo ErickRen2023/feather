@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n'
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
@@ -14,14 +15,16 @@ import { colors } from '../editor/extensions'
 import type { Settings } from '../editor/settings'
 import { enabledPlugin } from '../language/plugins'
 
-const sample = `// 城市天气
+const language = new Compartment()
+const layout = new Compartment()
+function sampleText() {
+  return `// ${tr('preview.weather')}
 function forecast(city: string) {
   return city !== "Tokyo" ? 22 : 18
 }`
-
-const language = new Compartment()
-const layout = new Compartment()
+}
 function initialState() {
+  const sample = sampleText()
   return EditorState.create({
     doc: sample,
     selection: { anchor: sample.indexOf('return') },
@@ -43,7 +46,6 @@ function initialState() {
         indentWithTab,
         { key: 'Mod-s', preventDefault: true },
       ]),
-      EditorView.contentAttributes.of({ 'aria-label': '代码预览', spellcheck: 'false' }),
     ],
   })
 }
@@ -53,11 +55,12 @@ export type PreviewDraft = RefObject<EditorState | null>
 export function CodePreview({ draft, settings }: { draft: PreviewDraft; settings: Settings }) {
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorView | null>(null)
+  const uiLanguage = locale()
   useLayoutEffect(() => {
     const view = new EditorView({ parent: host.current!, state: draft.current ?? initialState() })
     editor.current = view
     return () => {
-      draft.current = view.state
+      draft.current = view.state.doc.toString() === sampleText() ? null : view.state
       editor.current = null
       view.destroy()
     }
@@ -74,12 +77,17 @@ export function CodePreview({ draft, settings }: { draft: PreviewDraft; settings
   useLayoutEffect(() => {
     editor.current!.dispatch({
       effects: layout.reconfigure([
+        EditorView.contentAttributes.of({
+          lang: uiLanguage,
+          'aria-label': tr('preview.code'),
+          spellcheck: 'false',
+        }),
         indentUnit.of(' '.repeat(settings.indent)),
         EditorState.tabSize.of(settings.indent),
         settings.wrap ? EditorView.lineWrapping : [],
       ]),
     })
-  }, [settings.indent, settings.wrap])
+  }, [settings.indent, settings.wrap, uiLanguage])
   useLayoutEffect(() => {
     editor.current?.requestMeasure()
   }, [settings])

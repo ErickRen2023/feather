@@ -819,7 +819,9 @@ main {
   color: var(--accent);
 }
 .menu {
-  width: 216px;
+  width: max-content;
+  min-width: 216px;
+  max-width: calc(100vw - 12px);
   position: absolute;
   padding: 6px;
   max-height: calc(100vh - 12px);
@@ -849,7 +851,7 @@ main {
   border-top: 1px solid var(--border);
 }
 .gutter-menu {
-  width: 282px;
+  min-width: 282px;
 }
 .bookmark-numbers {
   margin: 5px 3px 10px;

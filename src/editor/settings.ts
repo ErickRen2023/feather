@@ -1,3 +1,4 @@
+import { languagePreference, type Language } from '../i18n'
 import { plugins } from '../language/plugins'
 import { preserveCustomBindings, type Keymap } from '../input/keymap'
 export const themes = [
@@ -9,6 +10,7 @@ export const themes = [
 export type Scheme = { id: string; name: string; base: string }
 export type Palette = Record<string, string>
 export type Settings = {
+  language: Language
   theme: string
   customThemes: Scheme[]
   palettes: Record<string, Palette>
@@ -33,6 +35,7 @@ export type Settings = {
   keymap: Keymap
 }
 export const defaultSettings: Settings = {
+  language: 'system',
   theme: 'midnight',
   customThemes: [],
   palettes: {},
@@ -85,6 +88,7 @@ export function readSettings(): Settings {
     const disabledPlugins = plugins.filter((p) => s.disabledPlugins.includes(p.id)).map((p) => p.id)
     return {
       ...s,
+      language: languagePreference(s.language),
       lineHeight: lineHeightValue(s.lineHeight),
       disabledPlugins,
       keymap: preserveCustomBindings(s.keymap),

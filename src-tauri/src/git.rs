@@ -1,5 +1,6 @@
 //! Git operations scoped to the folder selected in the OS file picker.
 //! The webview sends typed requests, never a shell command or arbitrary flags.
+use crate::i18n::tr;
 use crate::project::Root;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -145,7 +146,7 @@ impl Repo<'_> {
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| format!("无法运行 Git，请检查安装。{e}"))?;
+            .map_err(|e| tr("git.run").replace("{e}", &e.to_string()))?;
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
             let detail = if err.trim().is_empty() {
@@ -155,11 +156,11 @@ impl Repo<'_> {
             };
             return Err(detail.trim().chars().take(3000).collect());
         }
-        String::from_utf8(output.stdout).map_err(|_| "Git 返回了非 UTF-8 内容".into())
+        String::from_utf8(output.stdout).map_err(|_| tr("git.encoding").into())
     }
     fn path_args(&self, flags: &[&str], paths: &[String]) -> Result<String> {
         if paths.is_empty() {
-            return Err("请选择要操作的文件".into());
+            return Err(tr("git.select").into());
         }
         let mut args = flags.to_vec();
         args.push("--");
@@ -172,7 +173,7 @@ impl Repo<'_> {
     fn file(&self, path: &str) -> Result<()> {
         let file = self.root.resolve(path)?;
         if file.exists() && !file.is_file() {
-            return Err(format!("{path} 不是普通文件"));
+            return Err(tr("git.notFile").replace("{path}", path));
         }
         Ok(())
     }
@@ -222,7 +223,7 @@ impl Repo<'_> {
         let mut list = vec![];
         for row in status.split_terminator('\0') {
             if row.len() < 4 || !row.is_char_boundary(3) {
-                return Err("无法解析 Git 状态".into());
+                return Err(tr("git.parse").into());
             }
             let path = &row[3..];
             if self.file(path).is_err() {
@@ -268,12 +269,12 @@ impl Repo<'_> {
         for row in data.split_terminator('\0') {
             let fields: Vec<_> = row
                 .split_once('\t')
-                .ok_or("暂存区格式异常")?
+                .ok_or(tr("git.invalidIndex"))?
                 .0
                 .split_whitespace()
                 .collect();
             if let [_, hash, stage] = fields.as_slice() {
-                let n: usize = stage.parse().map_err(|_| "暂存区格式异常")?;
+                let n: usize = stage.parse().map_err(|_| tr("git.invalidIndex"))?;
                 if n < 4 {
                     stages[n] = hash.to_string()
                 }
@@ -287,11 +288,11 @@ impl Repo<'_> {
         }
         let size = self.exec(&["cat-file", "-s", id])?;
         if size.trim().parse::<usize>().unwrap_or(usize::MAX) > 5 * 1024 * 1024 {
-            return Err("只支持比较 5 MB 以内的文本文件".into());
+            return Err(tr("git.size").into());
         }
         let text = self.exec(&["cat-file", "blob", id])?;
         if text.contains('\0') {
-            return Err("无法显示二进制文件".into());
+            return Err(tr("git.binary").into());
         }
         Ok(Some(text))
     }
@@ -308,10 +309,10 @@ impl Repo<'_> {
     }
     fn revision(&self, id: &str) -> Result<()> {
         if !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("提交 ID 无效".into());
+            return Err(tr("git.invalidId").into());
         }
         self.exec(&["merge-base", "--is-ancestor", id, "HEAD"])
-            .map_err(|_| "提交不在当前分支的历史中".to_string())?;
+            .map_err(|_| tr("git.notAncestor").to_string())?;
         Ok(())
     }
     fn diff(&self, path: &str, mode: DiffMode, revision: Option<String>) -> Result<Diff> {
@@ -321,7 +322,7 @@ impl Repo<'_> {
             DiffMode::Conflict => {
                 d.stages = self.stages(path)?;
                 if d.stages[1..].iter().all(String::is_empty) {
-                    return Err("该文件不再存在冲突，请刷新".into());
+                    return Err(tr("git.conflictGone").into());
                 }
                 d.base = self.blob(&d.stages[1])?;
                 d.left = self.blob(&d.stages[2])?;
@@ -329,7 +330,7 @@ impl Repo<'_> {
                 d.work = self.disk(path)?;
             }
             DiffMode::Revision => {
-                let id = revision.ok_or("未指定提交")?;
+                let id = revision.ok_or(tr("git.noCommit"))?;
                 self.revision(&id)?;
                 let parent = self.exec(&["rev-list", "--parents", "-1", &id])?;
                 d.left = self.at(parent.split_whitespace().nth(1).unwrap_or(""), path)?;
@@ -369,24 +370,24 @@ impl Repo<'_> {
                 .exec(&["check-ref-format", &format!("refs/heads/{name}")])
                 .is_err()
         {
-            return Err("请选择另一个有效的本地分支名".into());
+            return Err(tr("git.invalidBranch").into());
         }
         let state = self.status()?;
         if head.is_empty() || head != state.head || state.branch != current {
-            return Err("当前分支或提交已改变，请刷新后再试".into());
+            return Err(tr("git.changed").into());
         }
         if !state.operation.is_empty() {
-            return Err("请先完成正在进行的 Git 操作".into());
+            return Err(tr("git.finishFirst").into());
         }
         if action != BranchAction::Create {
             if !self.branches()?.iter().any(|item| item == name) {
-                return Err("找不到本地分支，请刷新后再试".into());
+                return Err(tr("git.noBranch").into());
             }
             if !self
                 .exec(&["status", "--porcelain=v1", "-z", "--untracked-files=normal"])?
                 .is_empty()
             {
-                return Err("工作区有更改，请先提交或移走这些文件".into());
+                return Err(tr("git.dirty").into());
             }
         }
         match action {
@@ -425,22 +426,22 @@ impl Repo<'_> {
         staged: bool,
     ) -> Result<String> {
         if self.head() != head {
-            return Err("HEAD 已改变，请刷新后重新检查提交".into());
+            return Err(tr("git.headChanged").into());
         }
         if message.trim().is_empty() {
-            return Err("请输入提交说明".into());
+            return Err(tr("git.messageRequired").into());
         }
         let operation = self.operation();
         if !operation.is_empty() && (operation != "merge" || !staged || amend) {
-            return Err("仓库正在执行其他操作，请先完成该操作。合并时请提交暂存区。".into());
+            return Err(tr("git.inProgress").into());
         }
         if !self.exec(&["ls-files", "-u", "-z"])?.is_empty() {
-            return Err("请先解决全部冲突".into());
+            return Err(tr("git.resolveAll").into());
         }
         let mut args = vec!["commit", "-m", message];
         if amend {
             if head.is_empty() {
-                return Err("没有可修订的提交".into());
+                return Err(tr("git.nothingToAmend").into());
             }
             args.push("--amend");
         }
@@ -461,7 +462,7 @@ impl Repo<'_> {
     fn automatic(&self, files: Vec<Saved>, message: Option<String>) -> Result<String> {
         let status = self.status()?;
         if !status.operation.is_empty() || status.changes.iter().any(|c| c.conflict) {
-            return Err("合并、变基或冲突期间已暂停自动 Git 操作".into());
+            return Err(tr("git.paused").into());
         }
         let mut paths = Vec::new();
         for file in files {
@@ -469,7 +470,7 @@ impl Repo<'_> {
                 continue;
             }
             if self.disk(&file.path)?.as_deref() != Some(&file.text) {
-                return Err(format!("{} 已在磁盘改变，跳过自动 Git 操作", file.path));
+                return Err(tr("git.skip").replace("{path}", &file.path));
             }
             paths.push(file.path)
         }
@@ -495,10 +496,10 @@ impl Repo<'_> {
             || stages[1..].iter().all(String::is_empty)
             || self.stages(&path)? != stages
         {
-            return Err("冲突版本已变化，请重新加载".into());
+            return Err(tr("git.conflictChanged").into());
         }
         if self.disk(&path)? != original {
-            return Err("文件已在外部修改，请重新比较".into());
+            return Err(tr("git.diskChanged").into());
         }
         if let Some(text) = result {
             if text.lines().any(|line| {
@@ -506,7 +507,7 @@ impl Repo<'_> {
                 head.len() >= 7
                     && (head.bytes().all(|c| c == b'<') || head.bytes().all(|c| c == b'>'))
             }) {
-                return Err("仍有未解决的冲突标记".into());
+                return Err(tr("git.markers").into());
             }
             self.root.save(&path, original.as_deref(), &text)?;
         } else if stages[2].is_empty() || stages[3].is_empty() {
@@ -514,7 +515,7 @@ impl Repo<'_> {
                 std::fs::remove_file(self.root.resolve(&path)?).map_err(|e| e.to_string())?;
             }
         } else {
-            return Err("不能删除双方均保留的文件".into());
+            return Err(tr("git.both").into());
         }
         self.stage(&[path])
     }
@@ -525,22 +526,22 @@ pub fn run(root: &Root, request: Request) -> Result<Reply> {
         dir: root.directory()?,
         root,
     };
-    let _guard = WRITER.lock().map_err(|_| "Git 任务失败")?;
+    let _guard = WRITER.lock().map_err(|_| tr("git.failed"))?;
     let git = repo.dir.join(".git");
     if git.is_symlink() {
-        return Err("不支持符号链接的 .git 目录".into());
+        return Err(tr("git.symlink").into());
     }
     if !git.exists() {
         if matches!(request, Request::Init) {
             if repo.exec(&["rev-parse", "--show-toplevel"]).is_ok() {
-                return Err("请打开上级 Git 仓库的根目录".into());
+                return Err(tr("git.parentRoot").into());
             }
             repo.exec(&["init"])?;
         } else if matches!(request, Request::Status) {
             repo.exec(&["--version"])?;
             return Ok(Reply::Status(Status::default()));
         } else {
-            return Err("请打开 Git 仓库根目录".into());
+            return Err(tr("git.rootRequired").into());
         }
     }
     if !repo
@@ -548,7 +549,7 @@ pub fn run(root: &Root, request: Request) -> Result<Reply> {
         .trim()
         .is_empty()
     {
-        return Err("请打开 Git 仓库根目录".into());
+        return Err(tr("git.rootRequired").into());
     }
     let done = match request {
         Request::Init | Request::Status => return repo.status().map(Reply::Status),
@@ -565,14 +566,14 @@ pub fn run(root: &Root, request: Request) -> Result<Reply> {
                 .iter()
                 .any(|c| c.conflict && paths.contains(&c.path))
             {
-                return Err("请使用冲突编辑器解决冲突".into());
+                return Err(tr("git.useEditor").into());
             }
             repo.stage(&paths)?;
             String::new()
         }
         Request::Unstage { paths } => {
             if !repo.exec(&["ls-files", "-u", "-z"])?.is_empty() {
-                return Err("请先解决冲突，再取消暂存".into());
+                return Err(tr("git.beforeUnstage").into());
             }
             if repo.head().is_empty() {
                 repo.path_args(&["rm", "--cached", "-f"], &paths)?;
@@ -600,7 +601,7 @@ pub fn run(root: &Root, request: Request) -> Result<Reply> {
                     .split_terminator('\0')
                     .collect::<std::collections::HashSet<_>>();
                 if actual != paths.iter().map(String::as_str).collect() {
-                    return Err("暂存区文件已发生变化或包含未显示的文件，请刷新后检查".into());
+                    return Err(tr("git.indexChanged").into());
                 }
             }
             repo.commit(&paths, &message, amend, &head, staged)?

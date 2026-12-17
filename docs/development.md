@@ -32,6 +32,12 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 - Git 用例在临时仓库中验证暂存、自动提交、修订、历史、分支切换和冲突处理。
 - 编辑器用例覆盖补全、导航、分屏、引用、插件、快捷键、书签、自动保存、搜索和小窗口布局。Chromium 验证浏览器文件系统的保存冲突，WebKit 验证文件导入和下载。
 
+## 添加界面语言
+
+前端和 Rust 共用 [src/i18n.json](../src/i18n.json)。在 `locales` 添加语言标签和该语言的自称，然后在 `messages` 的每条消息下补齐相同标签的译文。语言选择器会自动列出新语言。保留 `{line}` 等命名占位符，按目标语言的语序排列。
+
+在渲染或执行操作时调用 `tr`。缓存、快捷键绑定、索引和磁盘设置使用稳定的标识符。前端通过 `set_language` 同步桌面菜单及后续的 Java 诊断。运行 `npm test` 检查译文、占位符和原生消息键，运行 `npm run build && npm run test:e2e -- tests/i18n.spec.ts` 检查界面切换与保存。
+
 ## PR 的 macOS 测试包
 
 仓库的默认分支包含两个工作流和 `.github/scripts` 后，启用 GitHub Actions 即可使用。需要允许工作流使用 macOS 运行器、所列 Actions 和写入 PR 评论的权限。使用仓库自带的 `GITHUB_TOKEN`，无需配置个人令牌或 Apple 签名证书。

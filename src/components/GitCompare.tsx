@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { useEffectEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Undo2 } from 'lucide-react'
 import { Compartment, EditorState, type Extension } from '@codemirror/state'
@@ -59,10 +60,10 @@ export function Comparison({ diff, path, labels }: { diff: Diff; path: string; l
   return (
     <>
       <div className="git-tools">
-        <small>{count} 处差异</small>
+        <small>{tr('diff.count', { count })}</small>
         <Tool
           icon={ArrowUp}
-          label="上一处差异"
+          label={tr('diff.previous')}
           disabled={!count}
           onClick={() => {
             if (merge.current) goToPreviousChunk(merge.current.b)
@@ -70,7 +71,7 @@ export function Comparison({ diff, path, labels }: { diff: Diff; path: string; l
         />
         <Tool
           icon={ArrowDown}
-          label="下一处差异"
+          label={tr('diff.next')}
           disabled={!count}
           onClick={() => {
             if (merge.current) goToNextChunk(merge.current.b)
@@ -79,17 +80,17 @@ export function Comparison({ diff, path, labels }: { diff: Diff; path: string; l
         <div className="spacer" />
         <label>
           <input type="checkbox" checked={compact} onChange={(e) => setCompact(e.target.checked)} />
-          折叠未修改行
+          {tr('diff.collapse')}
         </label>
       </div>
       <div className="compare-labels">
         <span>
           {labels[0]}
-          {diff.left === null ? ' · 文件不存在' : ''}
+          {diff.left === null ? ' ' + tr('diff.absent') : ''}
         </span>
         <span>
           {labels[1]}
-          {diff.right === null ? ' · 文件不存在' : ''}
+          {diff.right === null ? ' ' + tr('diff.absent') : ''}
         </span>
       </div>
       <div ref={ref} className="git-code git-compare" />
@@ -282,26 +283,38 @@ export function ConflictEditor({ diff, path, apply, busy, dirty }: ConflictProps
       <div className="git-tools conflict-tools">
         <strong>
           {blocks.length
-            ? '冲突 ' + (index + 1) + ' / ' + blocks.length
+            ? tr('git.conflicts') + ' ' + (index + 1) + ' / ' + blocks.length
             : unresolved
-              ? '请检查冲突标记'
-              : '可保存合并结果'}
+              ? tr('merge.markers')
+              : tr('merge.ready')}
         </strong>
-        <Tool icon={ArrowUp} label="上一处冲突" disabled={!block} onClick={() => go(index - 1)} />
-        <Tool icon={ArrowDown} label="下一处冲突" disabled={!block} onClick={() => go(index + 1)} />
+        <Tool
+          icon={ArrowUp}
+          label={tr('merge.previous')}
+          disabled={!block}
+          onClick={() => go(index - 1)}
+        />
+        <Tool
+          icon={ArrowDown}
+          label={tr('merge.next')}
+          disabled={!block}
+          onClick={() => go(index + 1)}
+        />
         <button disabled={!block} onClick={() => replace(block.left)}>
-          接受当前
+          {tr('merge.ours')}
         </button>
         <button disabled={!block} onClick={() => replace(block.right)}>
-          接受传入
+          {tr('merge.theirs')}
         </button>
         <button disabled={!block} onClick={() => replace(block.left + block.right)}>
-          保留双方
+          {tr('merge.both')}
         </button>
-        {block?.base !== undefined && <button onClick={() => replace(block.base!)}>接受基线</button>}
+        {block?.base !== undefined && (
+          <button onClick={() => replace(block.base!)}>{tr('merge.base')}</button>
+        )}
         <Tool
           icon={Undo2}
-          label="撤销合并编辑"
+          label={tr('merge.undo')}
           onClick={() => {
             if (editor.current) undo(editor.current)
           }}
@@ -310,12 +323,12 @@ export function ConflictEditor({ diff, path, apply, busy, dirty }: ConflictProps
       <div className="git-code merge-layout">
         <Code
           editor={ours}
-          title={base ? '共同祖先' : '当前版本 · Ours'}
-          text={(base ? diff.base : diff.left) ?? '文件已删除'}
+          title={base ? tr('merge.ancestor') : tr('merge.current')}
+          text={(base ? diff.base : diff.left) ?? tr('merge.deleted')}
           language={language}
         />
         <Code
-          title="合并结果 · 可编辑"
+          title={tr('merge.result')}
           text={initial}
           language={language}
           editor={editor}
@@ -323,24 +336,28 @@ export function ConflictEditor({ diff, path, apply, busy, dirty }: ConflictProps
         />
         <Code
           editor={theirs}
-          title="传入版本 · Theirs"
-          text={diff.right ?? '文件已删除'}
+          title={tr('merge.incoming')}
+          text={diff.right ?? tr('merge.deleted')}
           language={language}
         />
       </div>
       <div className="git-tools conflict-actions">
         <button disabled={diff.base === null} onClick={() => showBase(!base)}>
-          {base ? '显示当前版本' : '查看共同祖先'}
+          {base ? tr('merge.showOurs') : tr('merge.showBase')}
         </button>
-        {diff.left !== null && <button onClick={() => replace(diff.left!, true)}>全部采用当前</button>}
-        {diff.right !== null && <button onClick={() => replace(diff.right!, true)}>全部采用传入</button>}
+        {diff.left !== null && (
+          <button onClick={() => replace(diff.left!, true)}>{tr('merge.allOurs')}</button>
+        )}
+        {diff.right !== null && (
+          <button onClick={() => replace(diff.right!, true)}>{tr('merge.allTheirs')}</button>
+        )}
         {(diff.left === null || diff.right === null) && (
           <button
             className="danger"
             disabled={busy}
             onClick={() => (deleting ? apply(null) : setDeleting(true))}
           >
-            {deleting ? '确认删除并暂存' : '接受删除'}
+            {deleting ? tr('merge.confirmDelete') : tr('merge.delete')}
           </button>
         )}
         <div className="spacer" />
@@ -350,7 +367,7 @@ export function ConflictEditor({ diff, path, apply, busy, dirty }: ConflictProps
           onClick={() => apply(encodeMerge(text, initial))}
         >
           <Check size={14} />
-          保存并标记已解决
+          {tr('merge.save')}
         </button>
       </div>
     </>
