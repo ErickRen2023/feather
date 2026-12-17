@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import type { EditorState } from '@codemirror/state'
 import {
   Blocks,
   CaseSensitive,
@@ -31,6 +32,7 @@ import { Modal } from './Dialogs'
 import { Tool } from './Icons'
 import { KeymapPanel } from './KeymapPanel'
 import { JdkSettings } from './JdkSettings'
+import { CodePreview, type PreviewDraft } from './CodePreview'
 
 type Props = { settings: Settings; change: (patch: Partial<Settings>) => void }
 const pages = {
@@ -140,32 +142,6 @@ function General({ settings: s, change }: Props) {
     </>
   )
 }
-function Preview() {
-  return (
-    <div className="code-preview" aria-label="代码预览">
-      <div>
-        <i>1</i>
-        <span className="tok-comment">// 城市天气</span>
-      </div>
-      <div>
-        <i>2</i>
-        <span className="tok-keyword">function</span> <span className="tok-function">forecast</span>
-        (city: <span className="tok-type">string</span>) {'{'}
-      </div>
-      <div>
-        <i>3</i>
-        {'  '}
-        <span className="tok-keyword">return</span> city <span className="tok-punctuation">!==</span>{' '}
-        <span className="tok-string">"Tokyo"</span> ? <span className="tok-number">22</span> :{' '}
-        <span className="tok-number">18</span>
-      </div>
-      <div>
-        <i>4</i>
-        {'}'}
-      </div>
-    </div>
-  )
-}
 const faces = [
   'JetBrains Mono',
   'Menlo',
@@ -181,7 +157,7 @@ const faces = [
   'DejaVu Sans Mono',
   'Liberation Mono',
 ]
-function Fonts({ settings: s, change }: Props) {
+function Fonts({ settings: s, change, draft }: Props & { draft: PreviewDraft }) {
   const [size, setSize] = useState(String(s.font))
   const [lineDraft, setLineDraft] = useState<string>()
   function updateSpacing(value: number) {
@@ -302,12 +278,7 @@ function Fonts({ settings: s, change }: Props) {
         </select>
       </label>
       <div className="setting-row">
-        <label htmlFor="font-line-height">
-          行距
-          <small>
-            {lineHeightRange.min}–{lineHeightRange.max} 倍
-          </small>
-        </label>
+        <label htmlFor="font-line-height">行距</label>
         <div className="prefs-row line-height-controls">
           <input
             aria-label="调整行距"
@@ -352,7 +323,7 @@ function Fonts({ settings: s, change }: Props) {
           toggle={() => change({ ligatures: !s.ligatures })}
         />
       </div>
-      <Preview />
+      <CodePreview settings={s} draft={draft} />
     </div>
   )
 }
@@ -447,7 +418,7 @@ function ColorField({
     </div>
   )
 }
-function Colors({ settings: s, change }: Props) {
+function Colors({ settings: s, change, draft }: Props & { draft: PreviewDraft }) {
   const active = s.theme
   const current = s.customThemes.find((t) => t.id === active)
   const palette = s.palettes[active] ?? {}
@@ -551,7 +522,7 @@ function Colors({ settings: s, change }: Props) {
           )
         })}
       </div>
-      <Preview />
+      <CodePreview settings={s} draft={draft} />
       {colors.map(([group, items]) => (
         <div key={group}>
           <h4>{group}</h4>
@@ -681,6 +652,7 @@ export function Preferences({
   initialPage,
 }: Props & { close: () => void; onJdkChange: () => void; initialPage: Page }) {
   const [selected, select] = useState<Page>(initialPage)
+  const draft = useRef<EditorState | null>(null)
   const [expanded, setExpanded] = useState(true)
   const javaDisabled = s.disabledPlugins.includes('Java')
   const page = selected === 'java' && javaDisabled ? 'plugins' : selected
@@ -740,8 +712,8 @@ export function Preferences({
         {page !== 'plugins' && (
           <div key={page} className={'settings-pane scroll' + (page === 'keymap' ? ' list-pane' : '')}>
             {page === 'general' && <General {...props} />}
-            {page === 'font' && <Fonts {...props} />}
-            {page === 'colors' && <Colors {...props} />}
+            {page === 'font' && <Fonts {...props} draft={draft} />}
+            {page === 'colors' && <Colors {...props} draft={draft} />}
             {page === 'java' && <JdkSettings changed={onJdkChange} />}
             {page === 'keymap' && <KeymapPanel map={s.keymap} change={(keymap) => change({ keymap })} />}
           </div>

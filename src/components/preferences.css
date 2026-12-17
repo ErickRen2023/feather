@@ -155,26 +155,23 @@
   font-family: var(--code-font);
 }
 .code-preview {
+  --zoom-font: var(--font);
+  height: clamp(100px, calc(4 * var(--font) * var(--line-height) + 22px), 260px);
   margin-top: 16px;
   border-radius: 7px;
   border: 1px solid var(--border);
-  background: var(--editor);
-  color: var(--tok-variable);
   font: var(--font-weight) var(--font)/var(--line-height) var(--code-font);
-  font-variant-ligatures: var(--ligatures);
-  overflow: auto;
+  overflow: hidden;
+}
+.code-preview:focus-within {
+  border-color: var(--accent);
+}
+.code-preview .cm-content {
   padding: 10px 0;
-  white-space: pre;
 }
-.code-preview i {
-  display: inline-block;
-  min-width: 3em;
-  text-align: center;
-  color: var(--numbers);
-  font-style: normal;
-}
-.code-preview div:nth-child(3) {
-  background: var(--line);
+.code-preview .cm-lineNumbers .cm-gutterElement {
+  min-width: 2.4em;
+  padding: 0 0.5em;
 }
 .app.palette-probe {
   display: none;
