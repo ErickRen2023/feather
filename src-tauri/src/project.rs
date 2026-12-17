@@ -40,6 +40,7 @@ pub struct Root {
 pub struct Snapshot {
     id: u64,
     bookmark_id: String,
+    root: Option<String>,
     name: String,
     entries: Vec<Entry>,
     single: bool,
@@ -121,6 +122,23 @@ impl Root {
         Ok(path)
     }
 
+    /// Install missing samples, preserving both earlier local edits and changes made by other tools.
+    pub fn seed_example(&self, files: Vec<(String, Option<String>)>) -> Result<(), String> {
+        for (relative, text) in files {
+            let path = self.resolve(&relative)?;
+            if path.exists() {
+                continue;
+            }
+            if let Some(contents) = text {
+                std::fs::create_dir_all(path.parent().ok_or("无效路径")?).map_err(message)?;
+                self.save(&relative, None, &contents)?;
+            } else {
+                std::fs::create_dir_all(path).map_err(message)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn list(&self) -> Result<Snapshot, String> {
         let mut entries = vec![];
         let mut truncated = false;
@@ -192,6 +210,7 @@ impl Root {
         self.single.hash(&mut key);
         Ok(Snapshot {
             id: self.id,
+            root: self.path.to_str().map(str::to_owned),
             bookmark_id: format!("local-{:016x}", key.finish()),
             name: self.single.clone().unwrap_or_else(|| {
                 self.path
@@ -207,7 +226,7 @@ impl Root {
         })
     }
 
-    pub fn read(&self, relative: &str) -> Result<String, String> {
+    fn read_bytes(&self, relative: &str) -> Result<Vec<u8>, String> {
         let path = self.resolve(relative)?;
         if !path.is_file() {
             return Err("文件不存在".into());
@@ -221,6 +240,25 @@ impl Root {
         if bytes.len() as u64 > MAX_FILE {
             return Err("仅支持 5 MB 以内的文件".into());
         }
+        Ok(bytes)
+    }
+
+    pub fn read_image(&self, relative: &str) -> Result<Vec<u8>, String> {
+        let bytes = self.read_bytes(relative)?;
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+            || bytes.starts_with(b"\xff\xd8\xff")
+            || bytes.starts_with(b"GIF87a")
+            || bytes.starts_with(b"GIF89a")
+            || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+        {
+            Ok(bytes)
+        } else {
+            Err("不支持的预览图片".into())
+        }
+    }
+
+    pub fn read(&self, relative: &str) -> Result<String, String> {
+        let bytes = self.read_bytes(relative)?;
         if bytes.contains(&0) {
             return Err("无法编辑二进制文件".into());
         }
@@ -295,6 +333,26 @@ mod tests {
     }
 
     #[test]
+    fn examples_only_seed_missing_files_under_their_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::new(dir.path().into(), false).unwrap();
+        let file = "src/main.ts";
+        let files = vec![(file.into(), Some("local".into())), ("tools".into(), None)];
+        root.seed_example(files.clone()).unwrap();
+        assert!(dir.path().join("tools").is_dir());
+        assert_eq!(root.read(file).unwrap(), "local");
+        root.save(file, Some("local"), "edited").unwrap();
+        root.seed_example(files).unwrap();
+        assert_eq!(root.read(file).unwrap(), "edited");
+        assert!(root.seed_example(vec![("../out".into(), None)]).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path(), dir.path().join("link")).unwrap();
+            assert!(root.seed_example(vec![("link/out".into(), None)]).is_err());
+        }
+    }
+
+    #[test]
     fn restricts_paths_to_selection() {
         let dir = tempfile::tempdir().unwrap();
         let root = Root::new(dir.path().into(), false).unwrap();
@@ -319,6 +377,8 @@ mod tests {
         fs::write(dir.path().join("foo.bin"), [0, 1]).unwrap();
         root.mkdir("node_modules").unwrap();
         assert!(root.read("foo.bin").is_err());
+        assert!(root.read_image("foo.bin").is_err());
+        assert!(root.read_image("../outside.png").is_err());
         assert_eq!(root.list().unwrap().entries.len(), 1);
     }
 }

@@ -11,7 +11,8 @@ import {
   X,
   LocateFixed,
 } from 'lucide-react'
-import { DirIcon, FileIcon, SymbolIcon, Tool } from './Icons'
+import { DirIcon, FileIcon, Tool } from './Icons'
+import { Outline } from './Outline'
 import { dirty, lineInfo, type Workbench } from '../workspace/workbench'
 import type { Entry } from '../workspace/storage'
 import type { BookmarkDigit } from '../workspace/bookmarks'
@@ -70,7 +71,7 @@ const Tree = memo(function Tree({ wb, entries, active, modified, expanded, openM
             style={{ paddingLeft: 7 + depth * 17 }}
             onContextMenu={(e) => {
               e.preventDefault()
-              openMenu(e, folder ? path : parent(path))
+              openMenu(e, path)
             }}
             onClick={() => {
               if (!folder) void wb.open(path)
@@ -239,15 +240,7 @@ export function Sidebar({ wb, choose, openMenu, query, setQuery, keymap, pickBoo
               <LocateFixed size={14} /> {fileName(wb.active.path)}
             </div>
           )}
-          {wb.symbols.map((s) => (
-            <button className="outline" key={s.from} onClick={() => void wb.open(s.path, s)}>
-              <SymbolIcon kind={s.kind} />
-              <span className="truncate">
-                {s.name}
-                <small>{s.detail}</small>
-              </span>
-            </button>
-          ))}
+          <Outline key={wb.active?.path} wb={wb} symbols={wb.symbols} />
           {!wb.symbols.length && <div className="side-note">当前文件没有可显示的符号</div>}
         </div>
       )}

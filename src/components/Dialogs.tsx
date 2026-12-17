@@ -39,7 +39,7 @@ export function Modal({
         aria-modal="true"
         className="dialog"
         onKeyDown={(e) => {
-          if (e.key !== 'Tab') return
+          if (e.key !== 'Tab' || e.defaultPrevented) return
           const nodes = e.currentTarget.querySelectorAll<HTMLElement>(
             'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea,[contenteditable="true"],[tabindex="0"]',
           )

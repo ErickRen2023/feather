@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import type { Pane } from '../workspace/layout'
 import type { Workbench } from '../workspace/workbench'
 import {
   keyStroke,
@@ -17,7 +18,7 @@ type Props = {
   keymap: Keymap
   wheelZoom: boolean
   blocked: boolean
-  run: (action: Action, pos?: number) => boolean
+  run: (action: Action, pos?: number, pane?: Pane) => boolean
   escape: () => boolean
 }
 export function useShortcuts({ wb, keymap: saved, wheelZoom, blocked, run, escape }: Props) {
@@ -59,7 +60,7 @@ export function useShortcuts({ wb, keymap: saved, wheelZoom, blocked, run, escap
         result === 'bookmark' ||
         result === 'related' ||
         result === 'copyReference' ||
-        result === 'copyLine' ||
+        result === 'copyAbsolute' ||
         result === 'definition' ||
         result === 'references'
       const pos =
@@ -73,7 +74,12 @@ export function useShortcuts({ wb, keymap: saved, wheelZoom, blocked, run, escap
         first.current = { stroke: input, pos }
         setPending(strokeLabel(input))
         timer.current = window.setTimeout(reset, 2200)
-      } else if (!run(result, pos)) return false
+      } else {
+        const host =
+          point?.target instanceof Element ? point.target.closest<HTMLElement>('[data-pane]') : null
+        const pane = host ? wb.panes.find((p) => p.id === Number(host.dataset.pane)) : undefined
+        if (!run(result, pos, pane)) return false
+      }
     }
     event.preventDefault()
     event.stopPropagation()

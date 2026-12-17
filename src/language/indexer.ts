@@ -88,6 +88,49 @@ function symbolKind(lang: string, node: SyntaxNode) {
   return 'variable'
 }
 
+// Only link an unambiguous named type in the same file. Script types are
+// resolved by the TypeScript service, including aliases and imports.
+function fieldType(lang: string, node: SyntaxNode, text: string) {
+  const parent = node.parent
+  if (!parent) return
+  let type: SyntaxNode | null = null
+  if (lang === 'java' && parent.parent?.name === 'FieldDeclaration')
+    type =
+      parent.parent.getChild('TypeName') ??
+      parent.parent.getChild('ArrayType') ??
+      parent.parent.getChild('GenericType')
+  else if (lang === 'go' && parent.name === 'FieldDecl') type = node.nextSibling
+  else if (lang === 'rs' && parent.name === 'FieldDeclaration') type = parent.lastChild
+  else if (lang === 'py' && parent.name === 'AssignStatement')
+    type = parent.getChild('TypeDef')?.lastChild ?? null
+  else if (lang === 'cpp') {
+    const field = parent.name === 'PointerDeclarator' ? parent.parent : parent
+    if (field?.name === 'FieldDeclaration') type = field.getChild('TypeIdentifier')
+  }
+  while (type) {
+    if (/^(TypeName|TypeIdentifier|VariableName)$/.test(type.name)) return type
+    if (/^(PointerType|SliceType|ReferenceType)$/.test(type.name)) type = type.lastChild
+    else if (type.name === 'ArrayType') type = lang === 'go' ? type.lastChild : type.firstChild
+    else if (type.name === 'GenericType') {
+      // Only look through known collections and smart pointers. A generic field
+      // such as Holder<Node> otherwise points to Holder, not necessarily Node.
+      const outer: SyntaxNode | null = type.firstChild
+      if (!outer) return
+      const name = text.slice(outer.from, outer.to)
+      const wrapper =
+        lang === 'java'
+          ? /^(?:java\.util\.)?(?:List|ArrayList|LinkedList|Collection|Iterable|Set|HashSet|Queue|Deque|Optional)$/
+          : /^(?:Box|Vec|Option|Rc|Arc|Weak)$/
+      if (!wrapper.test(name)) return outer.name === 'ScopedTypeName' ? undefined : outer
+      const args: SyntaxNode | null = type.getChild('TypeArguments') ?? type.getChild('TypeArgList')
+      const first: SyntaxNode | null = args?.firstChild ?? null
+      const arg: SyntaxNode | null = first?.name === '<' ? first.nextSibling : first
+      if (!arg || (arg.nextSibling && arg.nextSibling.name !== '>')) return
+      type = arg
+    } else return
+  }
+}
+
 export function indexText(path: string, text: string): Indexed {
   const lang = family(path)
   const parser = parserFor(path)
@@ -101,7 +144,29 @@ export function indexText(path: string, text: string): Indexed {
     }
     return { symbols, tokens }
   }
+  if (lang === 'md') {
+    const headings: { level: number; symbol: SymbolInfo }[] = []
+    parser.parse(text).iterate({
+      enter({ name, from, to }) {
+        const match = /^(?:ATX|Setext)Heading([1-6])$/.exec(name)
+        if (!match) return
+        const level = Number(match[1])
+        const title = text
+          .slice(from, to)
+          .replace(/^#+\s*/, '')
+          .replace(/(?:\s+#+|\n[=-]+)\s*$/, '')
+          .trim()
+        if (!title) return
+        while (headings.length && headings.at(-1)!.level >= level) headings.pop()!.symbol.bodyEnd = from
+        const symbol = { path, from, to, kind: 'heading', name: title, bodyEnd: text.length }
+        headings.push({ level, symbol })
+        symbols.push(symbol)
+      },
+    })
+    return { symbols, tokens }
+  }
   const issues: Issue[] = []
+  const fields = new Map<SymbolInfo, string>()
   let importEnd = 0
   parser.parse(text).iterate({
     enter(ref) {
@@ -173,9 +238,38 @@ export function indexText(path: string, text: string): Indexed {
         : kind === 'function'
           ? text.slice(to, to + 120).match(/^\s*(\([^)\n]*\))/)?.[1]
           : undefined
-      symbols.push({ path, from, to, name, kind, scope, owner, qualifiers, detail: args })
+      let bodyEnd: number | undefined
+      if (kind === 'function' || kind === 'class') {
+        let declaration = node.parent
+        if (lang === 'cpp' && kind === 'function') {
+          while (
+            declaration &&
+            !/^(FunctionDefinition|Declaration|FieldDeclaration)$/.test(declaration.name)
+          )
+            declaration = declaration.parent
+        }
+        bodyEnd = declaration?.to
+      } else if (kind === 'property') {
+        bodyEnd = node.parent?.to
+      }
+      const symbol = { path, from, to, name, kind, scope, owner, qualifiers, detail: args, bodyEnd }
+      symbols.push(symbol)
+      if (lang !== 'js' && (kind === 'property' || kind === 'variable')) {
+        const type = fieldType(lang, node, text)
+        if (type) fields.set(symbol, text.slice(type.from, type.to))
+      }
     },
   })
+  if (fields.size) {
+    const types = new Map<string, SymbolInfo | undefined>()
+    for (const s of symbols) {
+      if (s.kind === 'class') types.set(s.name, types.has(s.name) ? undefined : s)
+    }
+    for (const [field, name] of fields) {
+      const type = types.get(name)
+      if (type) field.typeRef = { path, from: type.from, to: type.to, name }
+    }
+  }
   return { symbols, tokens, issues }
 }
 

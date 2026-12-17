@@ -5,15 +5,23 @@ export const desktop = isTauri()
 export const mac = /mac/i.test(navigator.platform)
 export type Entry = { path: string; folder: boolean; size: number }
 type Listing = { entries: Entry[]; truncated?: boolean; branch?: string }
-type NativeProject = Listing & { name: string; id: number; single: boolean; bookmark_id: string }
+type NativeProject = Listing & {
+  name: string
+  id: number
+  single: boolean
+  bookmark_id: string
+  root: string | null
+}
 export type Storage = Listing & {
   nativeId?: number
+  root?: string | null
   bookmarkId?: string
   git?: (request: import('./git').GitRequest) => Promise<unknown>
   name: string
   mode: 'example' | 'disk' | 'import'
   single?: boolean
   read: (path: string) => Promise<string>
+  readImage?: (path: string) => Promise<Blob>
   write: (path: string, text: string, original?: string) => Promise<void>
   mkdir: (path: string) => Promise<void>
   list: () => Promise<Listing>
@@ -48,7 +56,7 @@ const entry = (path: string, text: string | null): Entry => ({
 export const mainFile = 'src/services/forecast.ts'
 export const firstTabs = ['src/main.ts', mainFile, 'src/types.ts', 'tools/analyze.py']
 
-export function exampleStorage(): Storage {
+function exampleFiles() {
   const changes = new Map<string, string | null>(
     JSON.parse(localStorage.getItem('feather.example') ?? '[]'),
   )
@@ -59,6 +67,11 @@ export function exampleStorage(): Storage {
     for (let dir = parent(path); dir; dir = parent(dir)) files.set(dir, null)
   }
   for (const [path, text] of changes) files.set(path, text)
+  return { files, changes }
+}
+
+export function exampleStorage(): Storage {
+  const { files, changes } = exampleFiles()
   function set(path: string, text: string | null) {
     changes.set(path, text)
     localStorage.setItem('feather.example', JSON.stringify([...changes]))
@@ -85,17 +98,31 @@ export function exampleStorage(): Storage {
   }
 }
 
-async function chooseNative(single: boolean, external: boolean): Promise<Storage | null> {
-  const info = await invoke<NativeProject | null>('choose_project', { single, external })
+export type OpenSource = 'project' | 'file' | 'drop' | 'startup'
+async function chooseNative(source: OpenSource): Promise<Storage | null> {
+  let info = await invoke<NativeProject | null>('choose_project', {
+    single: source === 'file',
+    external: source === 'drop' || source === 'startup',
+  })
+  const example = source === 'startup' && !info
+  if (example) {
+    // A real, editable project gives the built-in examples stable filesystem locations.
+    info = await invoke<NativeProject>('open_example', { files: [...exampleFiles().files] })
+  }
   if (!info) return null
   const { id } = info
   return {
     ...info,
     nativeId: id,
-    bookmarkId: info.bookmark_id,
-    git: info.single ? undefined : (request) => invoke('git_action', { id, request }),
-    mode: 'disk',
+    bookmarkId: example ? 'example' : info.bookmark_id,
+    git: example || info.single ? undefined : (request) => invoke('git_action', { id, request }),
+    mode: example ? 'example' : 'disk',
     read: (path) => invoke('read_file', { id, path }),
+    async readImage(path) {
+      const bytes = await invoke<ArrayBuffer>('read_image', { id, path })
+      const format = path.split('.').pop()!.toLowerCase()
+      return new Blob([new Uint8Array(bytes)], { type: 'image/' + (format === 'jpg' ? 'jpeg' : format) })
+    },
     write: (path, text, original) =>
       invoke('write_file', { id, path, text, original: original ?? null }),
     mkdir: (path) => invoke('create_folder', { id, path }),
@@ -153,6 +180,7 @@ async function chooseBrowser(single: boolean): Promise<Storage> {
     mode: 'disk',
     single,
     name: root.name,
+    readImage: (path) => handles.get(path)!.getFile(),
     read,
     list,
     async write(path, text, original) {
@@ -207,6 +235,11 @@ function importFiles(single: boolean): Promise<Storage | null> {
           mode: 'import',
           single,
           list,
+          async readImage(path) {
+            const file = files.get(path)
+            if (!(file instanceof File)) throw Error('图片不存在')
+            return file
+          },
           async read(path) {
             const v = files.get(path)
             return v instanceof File ? readWebFile(v) : (v ?? '')
@@ -225,9 +258,10 @@ function importFiles(single: boolean): Promise<Storage | null> {
   })
 }
 
-export async function chooseStorage(single: boolean, external = false) {
+export async function chooseStorage(source: OpenSource) {
   try {
-    if (desktop) return await chooseNative(single, external)
+    if (desktop) return await chooseNative(source)
+    const single = source === 'file'
     if ('showDirectoryPicker' in window) return await chooseBrowser(single)
     return await importFiles(single)
   } catch (e) {

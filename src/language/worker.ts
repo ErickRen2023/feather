@@ -21,7 +21,7 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
       }
     return matches
   }
-  if (family(path) !== 'js' || action === 'inspect' || action === 'resolve')
+  if (family(path) !== 'js' || action === 'inspect' || action === 'outline' || action === 'resolve')
     await prepareParser(family(path))
   const ts =
     family(path) === 'js'
@@ -33,7 +33,22 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
     case 'related':
       return relatedLocations(index, path, pos, query as RelatedScope, ts)
     case 'resolve': {
-      const defs = ts ? ts.locations(path, pos, false) : index.definitions(path, pos)
+      const declarations = ts ? undefined : index.definitions(path, pos)
+      // Overloads have one copyable method name even when the exact signature is ambiguous.
+      if (declarations && declarations.length > 1 && family(path) === 'java' && query !== 'signature') {
+        const first = declarations[0]
+        if (
+          declarations.every(
+            (s) =>
+              s.kind === 'function' &&
+              s.path === first.path &&
+              s.owner === first.owner &&
+              s.qualifiers?.join('.') === first.qualifiers?.join('.'),
+          )
+        )
+          return first
+      }
+      const defs = declarations ?? ts!.locations(path, pos, false)
       const target = defs.length === 1 ? defs[0] : { path, from: pos }
       const text = index.contents.get(target.path) ?? ''
       return (
@@ -43,11 +58,14 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
     }
     case 'complete':
       return ts ? ts.complete(path, pos) : index.complete(path, pos)
-    case 'inspect':
-      return {
-        symbols: index.get(path).symbols.filter((s) => s.kind !== 'parameter'),
-        issues: ts?.issues(path) ?? index.get(path).issues ?? [],
-      }
+    case 'outline':
+    case 'inspect': {
+      const file = index.get(path)
+      const declarations = file.symbols.filter((s) => s.kind !== 'parameter')
+      const symbols = ts ? ts.outline(path, declarations) : declarations
+      if (action === 'outline') return symbols
+      return { symbols, issues: ts?.issues(path) ?? file.issues ?? [] }
+    }
     case 'definition':
     case 'references': {
       if (ts) return ts.locations(path, pos, action === 'references')

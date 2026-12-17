@@ -4,6 +4,7 @@ export const ext = (path: string) => fileName(path).split('.').pop()!.toLowerCas
 
 const families: Record<string, string> = {}
 for (const [family, suffixes] of Object.entries({
+  md: 'md markdown mkd',
   js: 'ts tsx js jsx mjs cjs mts cts',
   cpp: 'c cc cpp cxx h hpp hxx hh',
   py: 'py pyw pyi',
@@ -20,6 +21,9 @@ export type SymbolInfo = Location & {
   kind: string
   detail?: string
   scope?: [number, number]
+  /** End of the declaration body, distinct from the name's visibility scope. */
+  bodyEnd?: number
+  typeRef?: Location & { name: string }
   owner?: string
   qualifiers?: string[]
 }
@@ -32,6 +36,7 @@ export type RequestMap = {
   references: Location[]
   complete: Suggestion[]
   inspect: { symbols: SymbolInfo[]; issues: Issue[] }
+  outline: SymbolInfo[]
   hover: string
   symbols: SymbolInfo[]
 }

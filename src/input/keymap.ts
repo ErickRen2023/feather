@@ -39,7 +39,12 @@ export const commands = {
   references: command('查找引用', 'Shift+F12', 'Alt+F7'),
   related: command('跳转到相关代码', mac ? 'Meta+Ctrl+ArrowUp' : 'Ctrl+Alt+Home'),
   copyReference: command('复制引用 · Copy Reference', key('Alt+Shift+KeyC')),
-  copyLine: command('复制行位置 · Copy Line Location', key('Alt+Shift+KeyL')),
+  copyAbsolute: command(
+    '复制绝对位置 · Copy Absolute Location',
+    key('Alt+Shift+KeyL'),
+    key('Alt+Shift+KeyA'),
+  ),
+  format: command('格式化代码', key('Alt+KeyL')),
   lastEdit: command('返回上次编辑位置', key('Shift+Backspace')),
   back: command('返回上一光标位置', 'Alt+ArrowLeft', 'MouseBack'),
   forward: command('前进', 'Alt+ArrowRight', 'MouseForward'),
@@ -147,7 +152,16 @@ export function collides(a: Shortcut, b: Shortcut) {
   return a[0] === b[0] && (!a[1] || !b[1] || a[1] === b[1])
 }
 // A new default (e.g. a numbered bookmark) must not steal a shortcut from an older profile.
-export function preserveCustomBindings(map: Keymap): Keymap {
+export function preserveCustomBindings(map: Keymap & { copyLine?: Shortcut[] }): Keymap {
+  // Fold shortcuts from both former location commands into the single action.
+  if (map.copyLine) {
+    const { copyLine, ...rest } = map
+    const oldAbsolute = rest.copyAbsolute ?? commands.copyAbsolute.defaults.slice(1)
+    map = {
+      ...rest,
+      copyAbsolute: [...copyLine, ...oldAbsolute.filter((a) => !copyLine.some((b) => collides(a, b)))],
+    }
+  }
   const saved = Object.values(map).flat()
   if (!saved.length) return map
   const next = { ...map }

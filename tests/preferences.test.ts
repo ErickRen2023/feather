@@ -68,6 +68,12 @@ describe('language plugins', () => {
 })
 
 describe('custom shortcuts', () => {
+  it('preserves custom line and absolute shortcuts under one location command', () => {
+    const map = preserveCustomBindings({ copyLine: [['Alt+KeyZ']], copyAbsolute: [['Alt+KeyU']] })
+    expect(lookup(map, 'Alt+KeyZ')).toBe('copyAbsolute')
+    expect(lookup(map, 'Alt+KeyU')).toBe('copyAbsolute')
+    expect(map).not.toHaveProperty('copyLine')
+  })
   it('keeps saved custom shortcuts ahead of newly added numbered bookmark defaults', () => {
     const [jump] = bindings({}, 'bookmark0')
     const saved = preserveCustomBindings({ settings: [jump] })

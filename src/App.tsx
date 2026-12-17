@@ -22,6 +22,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Scissors,
+  TextAlignStart,
+  FolderTree,
   Columns2,
   Rows2,
   PanelsTopLeft,
@@ -51,7 +53,8 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { copyLocation } from './workspace/copy'
+import { formatDocument, formatter } from './language/format'
+import { absolutePath, copyText, copyLocation } from './workspace/copy'
 import { EditorArea } from './components/EditorArea'
 import type { Pane } from './workspace/layout'
 import { appearance, baseTheme, fontSize, readSettings, type Settings } from './editor/settings'
@@ -62,8 +65,8 @@ import { openSearchPanel } from '@codemirror/search'
 import { useShortcuts } from './input/useShortcuts'
 import { commands, hint, type Action, type Keymap } from './input/keymap'
 import { Workbench, dirty, encode, lineInfo, type Buffer, type Panel } from './workspace/workbench'
-import { desktop, mac, chooseStorage, download } from './workspace/storage'
-import { fileName } from './language/model'
+import { desktop, mac, chooseStorage, download, type OpenSource } from './workspace/storage'
+import { fileName, parent } from './language/model'
 import { FileIcon, Tool } from './components/Icons'
 import { NavigationPopup } from './components/NavigationPopup'
 import { Sidebar, ResultRow } from './components/Sidebar'
@@ -72,10 +75,22 @@ import { Preferences } from './components/Preferences'
 
 const GitPanel = lazy(() => import('./components/GitPanel'))
 const initialSettings = readSettings()
-const wb = new Workbench(initialSettings.autoSave, initialSettings.disabledPlugins)
+// Resolve the desktop project before making the editable tabs available.
+async function startWorkbench() {
+  const { autoSave, disabledPlugins } = initialSettings
+  try {
+    const project = desktop ? await chooseStorage('startup') : undefined
+    return new Workbench(autoSave, disabledPlugins, project ?? undefined)
+  } catch (error) {
+    const fallback = new Workbench(autoSave, disabledPlugins)
+    fallback.alert(error)
+    return fallback
+  }
+}
+const wb = await startWorkbench()
 wb.trackCaret = initialSettings.trackCaret
-type Popup = 'project' | 'gutter' | 'new' | 'code' | 'tab'
-type Dialog = 'git' | 'settings' | 'finder' | 'bookmarkList' | { folder: boolean; path: string }
+type Popup = 'entry' | 'project' | 'gutter' | 'new' | 'code' | 'tab'
+type Dialog = 'font' | 'git' | 'settings' | 'finder' | 'bookmarkList' | { folder: boolean; path: string }
 type Confirmation = { buffers: Buffer[]; proceed: () => void }
 const activities = [
   ['project', Folder, '项目'],
@@ -235,7 +250,7 @@ function Status({ settings, configure }: { settings: Settings; configure: () => 
 export default function App() {
   useSyncExternalStore(wb.subscribe, wb.snapshot)
   const [settings, setSettings] = useState(initialSettings)
-  const [zoomNotice, setZoomNotice] = useState(0)
+  const [zoomNotice, setZoomNotice] = useState<{ pane: Pane; tab?: Buffer } | null>(null)
   const [holdZoom, setHoldZoom] = useState(false)
   const [popup, setPopup] = useState<{
     name: Popup
@@ -284,15 +299,15 @@ export default function App() {
   const latest = useRef(settings)
   useEffect(() => {
     if (!zoomNotice) return
-    if (dialog || popup || confirm || !b) {
-      setZoomNotice(0)
+    if (dialog || popup || confirm || !b || zoomNotice.tab !== zoomNotice.pane.active) {
+      setZoomNotice(null)
       setHoldZoom(false)
       return
     }
     if (holdZoom) return
-    const timer = window.setTimeout(() => setZoomNotice(0), 3500)
+    const timer = window.setTimeout(() => setZoomNotice(null), 3500)
     return () => window.clearTimeout(timer)
-  }, [zoomNotice, holdZoom, dialog, popup, confirm, b])
+  }, [zoomNotice, holdZoom, dialog, popup, confirm, b, zoomNotice?.pane.active])
   const change = (patch: Partial<Settings>) => {
     const next = { ...latest.current, ...patch }
     latest.current = next
@@ -320,9 +335,9 @@ export default function App() {
       path,
     })
   }, [])
-  const newMenu = useCallback(
+  const projectMenu = useCallback(
     (e: React.MouseEvent, path: string) => {
-      if (!wb.project.single) openPopup('new', e, path)
+      openPopup(e.type === 'contextmenu' ? 'entry' : 'new', e, path)
     },
     [openPopup],
   )
@@ -332,13 +347,13 @@ export default function App() {
     if (!unsaved.length) proceed()
     else setConfirm({ buffers: unsaved, proceed })
   }, [])
-  function choose(single = false, external = false) {
+  function choose(source: OpenSource = 'project') {
     if (wb.busy) return
     protect(async () => {
       try {
         await wb.git.flush()
         wb.busy = true
-        const project = await chooseStorage(single, external)
+        const project = await chooseStorage(source)
         if (project) {
           await wb.load(project)
           setQuery('')
@@ -378,7 +393,7 @@ export default function App() {
     document.title = title
     if (desktop) void getCurrentWindow().setTitle(title)
   }, [b, wb.project.name])
-  function run(action: Action, pos?: number) {
+  function run(action: Action, pos?: number, pane = wb.current) {
     const view = wb.editor
     if (action === 'accept') return !!view?.hasFocus && acceptCompletion(view)
     if (action === 'complete') return !!view && !!b && wb.pluginEnabled(b.path) && startCompletion(view)
@@ -401,7 +416,7 @@ export default function App() {
         choose()
         break
       case 'file':
-        choose(true)
+        choose('file')
         break
       case 'new':
         newFile()
@@ -455,7 +470,10 @@ export default function App() {
             settings.previewRelated,
           )
         break
-      case 'copyLine':
+      case 'format':
+        void formatDocument(wb)
+        break
+      case 'copyAbsolute':
       case 'copyReference':
         void copyLocation(wb, action, pos)
         break
@@ -491,12 +509,12 @@ export default function App() {
         const { font, zoomFont } = latest.current
         const size = fontSize((zoomFont ?? font) + (action === 'larger' ? 1 : -1))
         change({ zoomFont: size === font ? undefined : size })
-        setZoomNotice((count) => count + 1)
+        setZoomNotice({ pane, tab: pane.active })
         break
       }
       case 'resetSize':
         change({ zoomFont: undefined })
-        setZoomNotice(0)
+        setZoomNotice(null)
         setHoldZoom(false)
         break
     }
@@ -504,7 +522,7 @@ export default function App() {
   }
   const nativeAction = useEffectEvent((action: string) => {
     if (dialog || confirm) return
-    if (action === 'drop') choose(false, true)
+    if (action === 'drop') choose(action)
     else if (Object.hasOwn(commands, action)) run(action as Action)
   })
   useEffect(() => {
@@ -536,7 +554,6 @@ export default function App() {
     update()
     const resize = win.onResized(update)
     const actions = listen<string>('feather-action', (e) => nativeAction(e.payload))
-    nativeAction('drop')
     const stop = win.onCloseRequested((e) => {
       if (wb.git.dirty || wb.git.busy) {
         e.preventDefault()
@@ -581,7 +598,7 @@ export default function App() {
         return true
       }
       if (zoomNotice && !document.querySelector('.cm-tooltip-autocomplete,.cm-search')) {
-        setZoomNotice(0)
+        setZoomNotice(null)
         setHoldZoom(false)
         return true
       }
@@ -597,6 +614,7 @@ export default function App() {
       <button
         className="menu-item"
         aria-label={title}
+        title={disabled && title.startsWith('复制绝对') ? '仅适用于桌面端打开的本地文件' : undefined}
         disabled={disabled}
         onClick={() => {
           setPopup(null)
@@ -608,6 +626,32 @@ export default function App() {
         <div className="spacer" />
         {hint && <kbd>{hint}</kbd>}
       </button>
+    )
+  }
+  function locationActions(pos?: number) {
+    return menuItem(
+      <MapPin />,
+      wb.project.root && !b?.library ? '复制绝对位置' : '复制相对位置',
+      () => run('copyAbsolute', pos),
+      shortcut('copyAbsolute'),
+    )
+  }
+  function pathActions(path: string, library = false) {
+    const root = wb.project.root
+    return (
+      <>
+        {menuItem(<Copy />, '复制名称', () => void copyText(wb, fileName(path) || wb.project.name))}
+        {!library && menuItem(<FolderTree />, '复制相对路径', () => void copyText(wb, path || '.'))}
+        {menuItem(
+          <MapPin />,
+          '复制绝对路径',
+          () => {
+            if (root) void copyText(wb, absolutePath(root, path))
+          },
+          undefined,
+          !root || library,
+        )}
+      </>
     )
   }
   function tabMenu(group: Pane, t: Buffer) {
@@ -647,9 +691,15 @@ export default function App() {
         )}
         {wb.panes.length > 1 &&
           menuItem(<PanelsTopLeft />, '合并所有编辑区', () => wb.mergePanes(), shortcut('mergePanes'))}
+        <hr />
+        {pathActions(t.path, t.library)}
       </>
     )
   }
+  const createAt =
+    popup?.path && wb.project.entries.find((e) => e.path === popup.path)?.folder === false
+      ? parent(popup.path)
+      : (popup?.path ?? '')
   const marked =
     popup?.name === 'gutter' && wb.bookmarks.some((m) => m.path === b?.path && m.from === popup.pos)
   return (
@@ -674,11 +724,11 @@ export default function App() {
       >
         <div className="title-left" data-tauri-drag-region>
           <div className="brand" data-tauri-drag-region>
-            <img src="/feather.svg" width={compact ? 22 : 26} alt="Feather" />
+            <img src="/feather.svg" width={26} alt="Feather" />
           </div>
-          {!compact && <i className="divider" />}
+          <i className="divider" />
           <button className="project-button" title="切换项目" onClick={(e) => openPopup('project', e)}>
-            {!compact && <Folder size={17} />}
+            <Folder size={17} />
             <span className="truncate">{wb.project.name}</span>
             <ChevronDown size={13} />
           </button>
@@ -756,7 +806,7 @@ export default function App() {
           pickBookmark={() => setDialog('bookmarkList')}
           wb={wb}
           choose={() => choose()}
-          openMenu={newMenu}
+          openMenu={projectMenu}
           query={query}
           setQuery={setQuery}
         />
@@ -778,6 +828,36 @@ export default function App() {
           <EditorArea
             wb={wb}
             layout={wb.layout}
+            zoomPane={zoomNotice?.pane}
+            zoom={
+              zoomNotice && (
+                <div
+                  className="zoom-notice"
+                  role="status"
+                  onMouseEnter={() => setHoldZoom(true)}
+                  onMouseLeave={() => setHoldZoom(false)}
+                  onFocus={() => setHoldZoom(true)}
+                  onBlur={() => setHoldZoom(false)}
+                >
+                  <span>
+                    字号 <strong>{settings.zoomFont ?? settings.font} px</strong>
+                  </span>
+                  <button
+                    disabled={settings.zoomFont === undefined}
+                    title={'恢复所有编辑器的字号  ' + shortcut('resetSize')}
+                    onClick={() => {
+                      run('resetSize')
+                      zoomNotice.pane.view?.focus()
+                    }}
+                  >
+                    恢复到 {settings.font} px
+                  </button>
+                  <button aria-label="字体设置" title="字体设置" onClick={() => setDialog('font')}>
+                    <Gear size={14} />
+                  </button>
+                </div>
+              )
+            }
             settings={settings}
             close={closeTabs}
             menu={(name, x, y, tab, group, pos) =>
@@ -801,30 +881,6 @@ export default function App() {
             }
           />
           <Results />
-          {zoomNotice > 0 && (
-            <div
-              className="zoom-notice"
-              role="status"
-              onMouseEnter={() => setHoldZoom(true)}
-              onMouseLeave={() => setHoldZoom(false)}
-              onFocus={() => setHoldZoom(true)}
-              onBlur={() => setHoldZoom(false)}
-            >
-              <span>
-                字号 <strong>{settings.zoomFont ?? settings.font} px</strong>
-              </span>
-              <button
-                disabled={settings.zoomFont === undefined}
-                title={shortcut('resetSize')}
-                onClick={() => {
-                  run('resetSize')
-                  wb.editor?.focus()
-                }}
-              >
-                恢复到 {settings.font} px
-              </button>
-            </div>
-          )}
         </main>
       </div>
       {pending && (
@@ -844,6 +900,11 @@ export default function App() {
           <div
             className={['gutter', 'code', 'tab'].includes(popup.name) ? 'menu gutter-menu' : 'menu'}
             style={{ top: popup.y, left: popup.x }}
+            ref={(el) => {
+              if (el)
+                el.style.top =
+                  Math.max(6, Math.min(popup.y, window.innerHeight - el.offsetHeight - 6)) + 'px'
+            }}
             role="menu"
           >
             {popup.name === 'tab' && popup.group && popup.tab && tabMenu(popup.group, popup.tab)}
@@ -888,13 +949,16 @@ export default function App() {
                   () => run('copyReference', popup.pos),
                   shortcut('copyReference'),
                 )}
-                {menuItem(
-                  <MapPin />,
-                  '复制行位置',
-                  () => run('copyLine', popup.pos),
-                  shortcut('copyLine'),
-                )}
+                {enabledPlugin(popup.path, settings.disabledPlugins)?.id === 'Java' &&
+                  menuItem(
+                    <FileCode2 />,
+                    '复制方法签名',
+                    () => void copyLocation(wb, 'copySignature', popup.pos),
+                  )}
+                {locationActions(popup.pos)}
                 <hr />
+                {formatter(wb, b) &&
+                  menuItem(<TextAlignStart />, '格式化代码', () => run('format'), shortcut('format'))}
                 {menuItem(
                   <Scissors />,
                   '剪切',
@@ -937,14 +1001,20 @@ export default function App() {
             {popup.name === 'project' && (
               <>
                 {menuItem(<FolderOpen />, '打开项目…', () => choose(), shortcut('open'))}
-                {menuItem(<File />, '打开文件…', () => choose(true), shortcut('file'))}
+                {menuItem(<File />, '打开文件…', () => choose('file'), shortcut('file'))}
               </>
             )}
-            {popup.name === 'new' && (
+            {(popup.name === 'new' || popup.name === 'entry') && (
               <>
                 <small className="truncate">{popup.path || wb.project.name}</small>
-                {menuItem(<FilePlus2 />, '新建文件', () => newFile(popup.path), shortcut('new'))}
-                {menuItem(<FolderPlus />, '新建文件夹', () => newFile(popup.path, true))}
+                {!wb.project.single && (
+                  <>
+                    {menuItem(<FilePlus2 />, '新建文件', () => newFile(createAt), shortcut('new'))}
+                    {menuItem(<FolderPlus />, '新建文件夹', () => newFile(createAt, true))}
+                    {popup.name === 'entry' && <hr />}
+                  </>
+                )}
+                {popup.name === 'entry' && pathActions(popup.path)}
               </>
             )}
             {popup.name === 'gutter' && popup.pos !== undefined && wb.editor && (
@@ -986,6 +1056,8 @@ export default function App() {
                   shortcut('nextBookmark'),
                   !wb.bookmarks.length,
                 )}
+                <hr />
+                {locationActions(popup.pos)}
               </>
             )}
           </div>
@@ -1003,8 +1075,9 @@ export default function App() {
           />
         </Suspense>
       )}
-      {dialog === 'settings' && (
+      {(dialog === 'settings' || dialog === 'font') && (
         <Preferences
+          initialPage={dialog === 'font' ? 'font' : 'general'}
           settings={settings}
           change={change}
           close={dismiss}

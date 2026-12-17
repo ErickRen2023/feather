@@ -38,7 +38,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .select_all_with_text("全选")
         .separator()
         .text("copyReference", "复制引用")
-        .text("copyLine", "复制行位置")
+        .text("copyAbsolute", "复制绝对位置")
+        .separator()
+        .text("format", "格式化代码")
         .build()?;
     let navigate = SubmenuBuilder::new(app, "导航")
         .text("finder", "快速查找…")

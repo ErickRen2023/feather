@@ -1,7 +1,7 @@
 import type { SymbolInfo } from './model'
 
 export type SourceRange = { path: string; line: number; endLine: number }
-export type SymbolContext = { symbol: SymbolInfo; text: string }
+export type SymbolContext = { symbol: SymbolInfo; text: string; withSignature?: boolean }
 export interface ReferenceProvider {
   lineLocation(range: SourceRange): string
   reference(context: SymbolContext): string
@@ -47,12 +47,12 @@ function signature(detail?: string) {
   }
   return '(' + params.join(', ') + ')'
 }
-const java = provider(({ symbol: s, text }) => {
+const java = provider(({ symbol: s, text, withSignature }) => {
   const type = s.kind === 'class' ? qualified(s) : owner(s)
   const name = join('.', jvmPackage(text), type)
   return s.kind === 'class'
     ? name
-    : join('#', name, s.name + (s.kind === 'function' ? signature(s.detail) : ''))
+    : join('#', name, s.name + (withSignature && s.kind === 'function' ? signature(s.detail) : ''))
 })
 const kotlin = provider(({ symbol: s, text }) => join('.', jvmPackage(text), qualified(s)))
 const cpp = provider(({ symbol: s }) => join('::', owner(s, '::'), s.name))

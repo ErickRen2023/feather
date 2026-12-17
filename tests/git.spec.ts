@@ -235,5 +235,15 @@ test('initialize an empty repository and keep the titlebar and dialog usable at 
   await expect(p.locator('.git-commit .primary')).toBeInViewport({ ratio: 1 })
   await expect(p.locator('.title-left img')).toHaveCount(1)
   await expect(p.locator('.title-left img')).toHaveAttribute('src', '/feather.svg')
+  await expect(p.locator('.project-button svg')).toHaveCount(2)
+  const box = (await p.locator('.project-button').boundingBox())!
+  const title = (await p.locator('.titlebar').boundingBox())!
+  expect(Math.abs(box.y + box.height / 2 - title.height / 2)).toBeLessThan(1)
+  expect(
+    await p.locator('.project-button').evaluate((el) => {
+      const style = getComputedStyle(el)
+      return style.paddingLeft === style.paddingRight
+    }),
+  ).toBe(true)
   expect(git('status', '--short')).toBe('?? main.ts')
 })

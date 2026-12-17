@@ -10,7 +10,7 @@ Feather 在本机索引项目，提供代码补全、定义和引用跳转、分
 
 [下载 macOS 通用版](https://github.com/ErickRen2023/feather/releases/download/beta-0.0.1/Feather-beta-0.0.1-macOS-universal.zip)，解压并将 `Feather.app` 拖入「应用程序」。支持 Apple 芯片和 Intel Mac，需 macOS 13 或更高版本。测试版采用临时签名，未经 Apple 公证。
 
-首次打开会显示内置的 [Nimbus 示例](../examples/nimbus/README.md)。示例修改只保存在应用的本地存储中，仓库里的 `examples/nimbus` 保持原样。
+直接启动 Feather 会打开内置的 [Nimbus 示例](../examples/nimbus/README.md)。桌面版在应用数据目录的 `nimbus` 文件夹中保存示例，首次创建时会迁移旧版的本地编辑。再次启动只补齐缺失的文件，保留磁盘上已有的内容。浏览器版使用浏览器本地存储。
 
 1. 在 `src/services/forecast.ts` 第 20 行按住 ⌘ 点击 `fetchWeather`，会跳到 `client.ts` 的函数实现。按 ⇧F12 查看引用，按 Esc 关闭候选框，按 ⌥← 返回调用处。
 2. 在第 15 行输入 `cache.`，用方向键选择方法，按 Tab 或 Enter 接受建议，按 Esc 关闭。也可在 `tools/analyze.py` 中跳转到 `to_celsius`。
@@ -41,7 +41,7 @@ Feather 在本机索引项目，提供代码补全、定义和引用跳转、分
 
 ## 自动保存
 
-默认开启。停止输入 0.5 秒后，Feather 会把连续修改合并为一次保存。切换文件、窗口失焦、关闭标签、切换项目或退出桌面版时会立即保存待写入的更改。内置示例保存在应用本地存储中。可在右上角的编辑器设置中关闭自动保存。
+默认开启。停止输入 0.5 秒后，Feather 会把连续修改合并为一次保存。切换文件、窗口失焦、关闭标签、切换项目或退出桌面版时会立即保存待写入的更改。可在右上角的编辑器设置中关闭自动保存。
 
 状态栏会显示保存进度。遇到磁盘文件已被外部修改、只读或写入失败时，编辑内容会留在标签页中，该文件的自动保存暂停。解决问题后点击状态栏重试或按 ⌘S。存在外部修改时，可在「快捷键」为「导出当前文件」设置组合键，用它导出副本，再重新打开磁盘文件进行比对。
 
@@ -50,6 +50,28 @@ Feather 在本机索引项目，提供代码补全、定义和引用跳转、分
 ```sh
 open -n /Applications/Feather.app --args "$PWD/examples/nimbus"
 ```
+
+## 文件结构与长文件
+
+按 ⌘7 打开文件结构。类、方法和局部变量按声明层级排列。用箭头折叠或展开子项，点击名称可跳到声明。Markdown 按标题级别组织。
+
+在 `src/types.ts` 中展开 [`Forecast → days`](outline.png) 可以看到 `date`、`high`、`low` 和 `condition`。展开 `WeatherReport → daily` 可以查看 `WeatherPoint` 的字段。如果字段直接或间接指向上层类型，结构树会标记[「循环引用」](outline-cycles.png)并停止展开该分支。悬停可以查看引用链。
+
+试试示例中的 [WeatherYear.java](../examples/nimbus/tools/WeatherYear.java)。滚动到文件中段，顶部会保留外层类、季度类和月份方法。点击任一吸顶行可回到声明。
+
+## Markdown 预览
+
+打开 `.md`、`.markdown` 或 `.mkd` 文件，在面包屑右侧切换「仅编辑」「编辑和预览」「仅预览」。默认分屏，源码自动换行。滚动任一侧，另一侧会跟随到相应段落。点击链条按钮可暂停或重新开启同步。
+
+预览支持表格、引用、代码块、文档内标题链接和项目内文件链接。打开项目目录时可预览项目内 5 MiB 以内的 PNG、JPEG、GIF 和 WebP 图片。原始 HTML 显示为文本，远程图片不会自动下载。
+
+![Markdown 分屏预览](markdown.png)
+
+## 格式化代码
+
+在 Java 或 Go 文件中右键选择「格式化代码」，也可以按 ⌘⌥L。Java 使用 Prettier Java 插件，默认 4 空格缩进、100 列行宽。Go 使用随应用提供的 `go/format`，无需安装 Go。两者都在本地运行。
+
+格式化作用于整个文件，支持一次撤销。成功后沿用当前的自动保存设置。如果代码无法解析或你在等待期间又做了修改，编辑器会保留原文。
 
 ## 行书签
 
@@ -63,25 +85,32 @@ open -n /Applications/Feather.app --args "$PWD/examples/nimbus"
 
 ## 复制代码位置
 
-右键点击符号，选择「复制引用」可获得适合粘贴给 AI 或同事的符号名称。可解析的调用会先定位到声明。选中多行后选择「复制行位置」会得到项目相对路径和行范围，如 `src/services/forecast.ts:20-25`。单行示例为 `src/main.ts:12`。
+右键点击符号，选择「复制引用」可获得适合粘贴给 AI 或同事的符号名称。可解析的调用会先定位到声明。
 
 | 文件或语言 | 「复制引用」示例 |
 | --- | --- |
 | JavaScript、TypeScript 与 JSX、TSX | `src/services/client.ts#fetchWeather` |
-| Java | `org.app.Service#start(String, int)` |
+| Java | `org.app.Service#start` |
 | Python | `tools.analyze.Service.run` |
 | Go | `api.Server.Start` |
 | Rust | `crate::api::Server::start` |
 | C、C++ | `start`、`api::Server::start` |
 | Kotlin、PHP 的常见声明 | `dev.app.App.start`、`App\Net\Server::start` |
 
+需要区分 Java 重载时，在方法声明上右键选择「复制方法签名」可得到 `org.app.Service#start(String, int)`。
+
+在桌面端右键点击代码或行号，选择「复制绝对位置」（⌘⌥⇧L），即可复制包含行号的完整路径，如 `/Users/me/demo/src/Main.java:42`。选中多行时会附带行号范围，如 `/Users/me/demo/src/Main.java:42-48`。内置示例也支持此操作。浏览器文件和虚拟库没有本机路径，菜单会显示「复制相对位置」。
+
+右键点击项目树中的文件、文件夹或编辑器标签，还可以复制名称、相对路径或不带行号的绝对路径。
+
 每个 [语言插件](../src/language/plugins.ts) 都有一个 [ReferenceProvider](../src/language/references.ts)，分别实现 `reference` 和 `lineLocation`。设计参考 [IntelliJ IDEA 的复制操作](https://www.jetbrains.com/help/idea/working-with-source-code.html)和 [PyCharm 的 Copy Reference](https://www.jetbrains.com/help/pycharm/working-with-source-code.html)。仅有语法高亮的插件可使用通用声明识别。符号不明确、插件停用或超过分析上限时回退到行位置。
 
 ## 自定义编辑器
 
 - 「常规」默认开启自动保存和输入补全。可单独调整自动换行、缩略图和缩进。升级时保留已保存的设置。
-- [「字体」](fonts.png)可以输入本机字体名，设置 8–48 px 的字号、字重、行距和连字。默认开启「滚轮调整字号」。在代码区按住 ⌘ 滚动时，[右上角的提示](zoom.png)会显示当前字号。点击「恢复到 14 px」或按 ⌘0 即可恢复设置中的字号。设置为 18 px 时，按钮也会变成「恢复到 18 px」。关闭滚轮缩放后仍可用键盘调整。Windows 和 Linux 使用 Ctrl。
+- [「字体」](fonts.png)可以输入本机字体名，设置 8–48 px 的字号、字重、行距和连字。行距可直接输入或拖动滑杆，范围为 1.20–2.40 倍，步长为 0.01 倍。默认开启「滚轮调整字号」。在代码区按住 ⌘ 滚动时，[当前编辑区底部的提示](zoom.png)会显示字号。点击提示里的齿轮可直接打开字体设置。点击「恢复到 14 px」或按 ⌘0 即可恢复设置中的字号。设置为 18 px 时，按钮也会变成「恢复到 18 px」。关闭滚轮缩放后仍可用键盘调整。Windows 和 Linux 使用 Ctrl。
 - 「配色方案」支持用取色器或十六进制颜色值调整编辑区、语法高亮和界面。要保留原配色，先点「另存为…」创建副本。单个颜色和整套配色都能还原。
+- 「字体」和「配色方案」共用一个可编辑的代码预览区。可以粘贴自己的代码，边调整设置边查看效果。切换设置页会保留内容和撤销记录，关闭设置后试写内容会清空，不会写入项目文件。
 - [「语言支持 → 语言插件」](plugins.png)顶部的按钮可一次开启或关闭全部 29 个常用插件，搜索和筛选不影响操作范围。全部启用时显示「全部关闭」，有插件停用时显示「全部开启」。也可按名称或扩展名搜索，逐个开关。停用后文件随即切换到纯文本，保留内容、撤销记录、全文搜索和保存，后台索引同时移除对应语言的符号。开启后自动恢复解析。
 - 「快捷键」可以搜索操作、修改或移除现有绑定，点加号添加另一种快捷方式。录制第一组合后，可点击第二组合再录制一次。支持键盘、鼠标键、滚轮、触控板重按与捏合，均可配合修饰键。鼠标和触控板绑定在编辑区生效。连续组合需要在 2.2 秒内完成，按 Esc 取消。遇到冲突会列出受影响的操作。
 

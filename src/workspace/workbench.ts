@@ -49,7 +49,7 @@ export function encode(buffer: Buffer) {
   )
 }
 const isText =
-  /(\.(jsx?|mjs|cjs|[cm]?ts|tsx|py[wi]?|java|rs|go|c|h|hpp|cpp|cc|cxx|rb|php|kt|kts|cs|scala|vue|svelte|swift|json|jsonc|xml|css|scss|html?|ya?ml|sql|sh|toml|md|txt|lua|dart|zig|properties)|Dockerfile|Makefile|\.gitignore)$/i
+  /(\.(jsx?|mjs|cjs|[cm]?ts|tsx|py[wi]?|java|rs|go|c|h|hpp|cpp|cc|cxx|rb|php|kt|kts|cs|scala|vue|svelte|swift|json|jsonc|xml|css|scss|html?|ya?ml|sql|sh|toml|md|markdown|mkd|txt|lua|dart|zig|properties)|Dockerfile|Makefile|\.gitignore)$/i
 export function point(path: string, from = 0): Location {
   return { path, from, to: from }
 }
@@ -88,7 +88,7 @@ export class Workbench {
     this.listeners.forEach((cb) => cb())
   }
   git!: GitSession
-  project: Storage = exampleStorage()
+  project: Storage
   client!: LanguageClient
   tabs: Buffer[] = []
   current = pane()
@@ -123,8 +123,10 @@ export class Workbench {
   constructor(
     private autoSave = true,
     private disabledPlugins: string[] = [],
+    project: Storage = exampleStorage(),
   ) {
-    void this.load(this.project)
+    this.project = project
+    void this.load(project).catch((error) => this.alert(error))
   }
 
   alert(msg: unknown) {
