@@ -1,3 +1,4 @@
+import { MavenSettings } from './MavenSettings'
 import { tr } from '../i18n'
 import { useEffect, useState } from 'react'
 import { Check, Pencil, Plus, ScanSearch, Trash2, X } from 'lucide-react'
@@ -17,6 +18,7 @@ function current(settings?: JavaSettings) {
 }
 
 export function JdkSettings({ changed }: { changed: () => void }) {
+  const [version, setVersion] = useState(21)
   const [settings, setSettings] = useState<JavaSettings>()
   const [busy, setBusy] = useState(desktop)
   const [error, setError] = useState('')
@@ -141,6 +143,24 @@ export function JdkSettings({ changed }: { changed: () => void }) {
               />
             ))}
           </ul>
+          <div className="jdk-download">
+            <select
+              disabled={busy}
+              aria-label="Temurin"
+              value={version}
+              onChange={(e) => setVersion(Number(e.target.value))}
+            >
+              {[11, 17, 21, 25].map((n) => (
+                <option key={n} value={n}>
+                  Temurin {n}
+                </option>
+              ))}
+            </select>
+            <button disabled={busy} onClick={() => void configure({ kind: 'download', version })}>
+              {tr('java.download')}
+            </button>
+          </div>
+          <MavenSettings entries={settings.entries} changed={changed} />
         </>
       )}
     </section>

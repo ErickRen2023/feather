@@ -141,6 +141,56 @@ impl Root {
         Ok(())
     }
 
+    // Keep the same limits, ignores and symlink rules for the tree and Maven.
+    // A periodic POM probe does not need sizes or a snapshot of all source files.
+    fn walk(&self, mut visit: impl FnMut(&str, bool, &fs::DirEntry)) -> Result<bool, String> {
+        let mut count = 0;
+        let mut pending = vec![self.path.clone()];
+        while let Some(dir) = pending.pop() {
+            let children = match fs::read_dir(&dir) {
+                Ok(files) => files,
+                Err(e) if dir == self.path => return Err(message(e)),
+                _ => continue,
+            };
+            for child in children.flatten() {
+                if count >= MAX_ENTRIES {
+                    return Ok(true);
+                }
+                let Ok(meta) = child.file_type() else {
+                    continue;
+                };
+                if (!meta.is_file() && !meta.is_dir())
+                    || IGNORED.contains(&child.file_name().to_str().unwrap_or(""))
+                {
+                    continue;
+                }
+                let path = child.path();
+                let Some(relative) = path.strip_prefix(&self.path).ok().and_then(|p| p.to_str())
+                else {
+                    continue;
+                };
+                count += 1;
+                visit(relative, meta.is_dir(), &child);
+                if meta.is_dir() {
+                    pending.push(path);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn poms(&self) -> Result<Vec<String>, String> {
+        self.directory()?;
+        let mut poms = vec![];
+        self.walk(|relative, folder, child| {
+            if !folder && child.file_name() == "pom.xml" {
+                poms.push(relative.replace('\\', "/"));
+            }
+        })?;
+        poms.sort_by_cached_key(|p| (p.matches('/').count(), p.clone()));
+        Ok(poms)
+    }
+
     pub fn list(&self) -> Result<Snapshot, String> {
         let mut entries = vec![];
         let mut truncated = false;
@@ -152,49 +202,17 @@ impl Root {
                 size: self.resolve(file)?.metadata().map_err(message)?.len(),
             });
         } else {
-            let mut pending = vec![self.path.clone()];
-            while let Some(dir) = pending.pop() {
-                let children = match fs::read_dir(&dir) {
-                    Ok(files) => files,
-                    Err(e) if dir == self.path => return Err(message(e)),
-                    _ => continue,
-                };
-                for child in children.flatten() {
-                    if entries.len() >= MAX_ENTRIES {
-                        truncated = true;
-                        break;
-                    }
-                    let Ok(meta) = child.file_type() else {
-                        continue;
-                    };
-                    if (!meta.is_file() && !meta.is_dir())
-                        || IGNORED.contains(&child.file_name().to_str().unwrap_or(""))
-                    {
-                        continue;
-                    }
-                    let path = child.path();
-                    let Some(relative) =
-                        path.strip_prefix(&self.path).ok().and_then(|p| p.to_str())
-                    else {
-                        continue;
-                    };
-                    entries.push(Entry {
-                        path: relative.replace('\\', "/"),
-                        folder: meta.is_dir(),
-                        size: if meta.is_file() {
-                            child.metadata().map(|m| m.len()).unwrap_or(0)
-                        } else {
-                            0
-                        },
-                    });
-                    if meta.is_dir() {
-                        pending.push(path);
-                    }
-                }
-                if truncated {
-                    break;
-                }
-            }
+            truncated = self.walk(|relative, folder, child| {
+                entries.push(Entry {
+                    path: relative.replace('\\', "/"),
+                    folder,
+                    size: if folder {
+                        0
+                    } else {
+                        child.metadata().map(|m| m.len()).unwrap_or(0)
+                    },
+                });
+            })?;
             let git = self.path.join(".git");
             let head = git.join("HEAD");
             if git.symlink_metadata().is_ok_and(|m| m.is_dir())
@@ -371,6 +389,26 @@ mod tests {
             std::os::unix::fs::symlink(dir.path(), dir.path().join("link")).unwrap();
             assert!(root.save("link/x", None, "").is_err());
         }
+    }
+
+    #[test]
+    fn finds_reactor_roots_first_and_skips_generated_or_linked_poms() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::new(dir.path().into(), false).unwrap();
+        for file in [
+            "app/src/Main.java",
+            "app/pom.xml",
+            "app/target/pom.xml",
+            "pom.xml",
+            "apps/pom.xml/empty",
+        ] {
+            let path = dir.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("app"), dir.path().join("link")).unwrap();
+        assert_eq!(root.poms().unwrap(), ["pom.xml", "app/pom.xml"]);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import { MavenPanel } from './components/MavenPanel'
 import { tr, locale, setLocale, resolveLocale } from './i18n'
 import {
   lazy,
@@ -216,7 +217,9 @@ function Status({ settings, configure }: { settings: Settings; configure: () => 
       {b && (
         <span className="save-status" title={b.saveError}>
           {b.library ? (
-            b.path.startsWith('api:/') ? (
+            b.path.startsWith('decompiled:/') ? (
+              tr('libraries.decompiled')
+            ) : b.path.startsWith('api:/') ? (
               tr('status.class')
             ) : (
               tr('status.library')
@@ -939,6 +942,7 @@ export default function App() {
           />
           <Results />
         </main>
+        <MavenPanel wb={wb} />
       </div>
       {pending && (
         <div className="key-pending" role="status">

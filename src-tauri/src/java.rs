@@ -1,6 +1,7 @@
 //! Lazy, bounded javac process. The native registry supplies the JDK and release.
 use crate::i18n::tr;
 use crate::java_settings::{Profile, JAVA};
+use crate::libraries::{ClassPath, Operation, Query};
 use serde::Serialize;
 use std::{
     fs,
@@ -32,6 +33,17 @@ pub struct Target {
 pub struct Report {
     issues: Vec<Issue>,
     target: Option<Target>,
+    entries: Vec<LibraryEntry>,
+    related: Option<[u32; 2]>,
+    resolved: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct LibraryEntry {
+    path: String,
+    name: String,
+    folder: bool,
+    sources: bool,
 }
 
 // Big-endian, length-prefixed UTF-8. javac and CodeMirror both use UTF-16 offsets.
@@ -77,7 +89,33 @@ fn report(reader: &mut impl Read) -> io::Result<Report> {
             to: number(reader)?,
         })
     };
-    Ok(Report { issues, target })
+    let count = number(reader)?;
+    if count > 100_000 {
+        return Err(io::Error::other(tr("java.response")));
+    }
+    let mut entries = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        entries.push(LibraryEntry {
+            path: string(reader)?,
+            name: string(reader)?,
+            folder: number(reader)? != 0,
+            sources: number(reader)? != 0,
+        });
+    }
+    let start = number(reader)?;
+    let related = if start == u32::MAX {
+        None
+    } else {
+        Some([start, number(reader)?])
+    };
+    let resolved = number(reader)? != 0;
+    Ok(Report {
+        issues,
+        target,
+        entries,
+        related,
+        resolved,
+    })
 }
 
 fn read_releases(reader: &mut impl Read) -> io::Result<Vec<u16>> {
@@ -111,6 +149,36 @@ impl Process {
         let dir = tempfile::tempdir()?;
         let helper = dir.path().join("FeatherJava.java");
         fs::write(&helper, include_str!("FeatherJava.java"))?;
+        fs::write(
+            dir.path().join("FeatherLombok.java"),
+            include_str!("FeatherLombok.java"),
+        )?;
+        fs::write(
+            dir.path().join("FeatherLibraries.java"),
+            include_str!("FeatherLibraries.java"),
+        )?;
+        let compiled = Command::new(home.join("bin").join(crate::java_settings::JAVAC))
+            .current_dir(dir.path())
+            .args([
+                "-J-XX:TieredStopAtLevel=1",
+                "-proc:none",
+                "-encoding",
+                "UTF-8",
+                "-classpath",
+                ".",
+                "FeatherJava.java",
+                "FeatherLombok.java",
+                "FeatherLibraries.java",
+            ])
+            .env_remove("JAVA_TOOL_OPTIONS")
+            .env_remove("_JAVA_OPTIONS")
+            .env_remove("JDK_JAVAC_OPTIONS")
+            .output()?;
+        if !compiled.status.success() {
+            return Err(io::Error::other(
+                String::from_utf8_lossy(&compiled.stderr).into_owned(),
+            ));
+        }
         let mut cmd = Command::new(home.join("bin").join(JAVA));
         #[cfg(windows)]
         {
@@ -121,12 +189,12 @@ impl Process {
             .current_dir(dir.path())
             .args([
                 "-Xms16m",
-                "-Xmx192m",
+                "-Xmx384m",
                 "-XX:TieredStopAtLevel=1",
                 "-Djava.awt.headless=true",
                 "-Dfile.encoding=UTF-8",
             ])
-            .arg(&helper)
+            .args(["-cp", ".", "FeatherJava"])
             .env_remove("CLASSPATH")
             .env_remove("JAVA_TOOL_OPTIONS")
             .env_remove("_JAVA_OPTIONS")
@@ -189,6 +257,7 @@ impl Process {
 pub struct Service(Arc<Mutex<Option<Process>>>);
 
 impl Service {
+    #[cfg(test)]
     pub fn analyze(
         &self,
         jdk: &Profile,
@@ -197,24 +266,107 @@ impl Service {
         text: &str,
         pos: Option<u32>,
     ) -> Result<Report, String> {
-        if !path.to_ascii_lowercase().ends_with(".java")
+        self.request(
+            jdk,
+            project,
+            &Query {
+                path: path.into(),
+                text: text.into(),
+                pos,
+                ..Query::default()
+            },
+            &ClassPath {
+                context: path.into(),
+                ..ClassPath::default()
+            },
+            None,
+        )
+    }
+    pub fn query(
+        &self,
+        dir: &Path,
+        root: Option<&crate::project::Root>,
+        model: &crate::maven::Model,
+        query: Query,
+    ) -> Result<Option<Report>, String> {
+        let Some((jdk, cp)) = ClassPath::resolve(dir, root, model, &query)? else {
+            return Ok(None);
+        };
+        let project = root.and_then(|r| r.directory().ok());
+        let result = self.request(&jdk, project, &query, &cp, None)?;
+        if result
+            .target
+            .as_ref()
+            .is_some_and(|t| t.path.starts_with("api:/"))
+        {
+            if let Ok(cfr) = crate::download::cfr(&cp.tools) {
+                return self
+                    .request(&jdk, project, &query, &cp, Some(&cfr))
+                    .map(Some);
+            }
+        }
+        Ok(Some(result))
+    }
+    fn request(
+        &self,
+        jdk: &Profile,
+        project: Option<&Path>,
+        query: &Query,
+        cp: &ClassPath,
+        cfr: Option<&Path>,
+    ) -> Result<Report, String> {
+        let Query {
+            path,
+            text,
+            pos,
+            operation,
+            ..
+        } = query;
+        if (matches!(operation, Operation::Analyze)
+            && !path.to_ascii_lowercase().ends_with(".java"))
             || path.len() > 4096
-            || text.len() > 2_000_000
+            || text.len() > 5 * 1024 * 1024
             || pos.is_some_and(|n| n > text.len() as u32)
         {
             return Err(tr("java.invalid").into());
         }
         let mut data = Vec::new();
-        data.extend_from_slice(&pos.unwrap_or(u32::MAX).to_be_bytes());
+        let position = match operation {
+            Operation::Analyze => pos.unwrap_or(u32::MAX),
+            Operation::Roots => (-2i32) as u32,
+            Operation::Children => (-3i32) as u32,
+            Operation::Open => (-4i32) as u32,
+        };
+        data.extend_from_slice(&position.to_be_bytes());
         data.extend_from_slice(&u32::from(jdk.release.unwrap_or(0)).to_be_bytes());
+        fn put(data: &mut Vec<u8>, part: &str) {
+            data.extend_from_slice(&(part.len() as u32).to_be_bytes());
+            data.extend_from_slice(part.as_bytes());
+        }
         for part in [
             crate::i18n::locale(),
             project.and_then(Path::to_str).unwrap_or(""),
             path,
             text,
+            &cp.context,
+            cfr.and_then(Path::to_str).unwrap_or(""),
+            cp.lombok.as_deref().and_then(Path::to_str).unwrap_or(""),
         ] {
-            data.extend_from_slice(&(part.len() as u32).to_be_bytes());
-            data.extend_from_slice(part.as_bytes());
+            put(&mut data, part);
+        }
+        data.push(cp.managed.into());
+        data.extend_from_slice(&(cp.sources.len() as u32).to_be_bytes());
+        for path in &cp.sources {
+            put(&mut data, &path.to_string_lossy());
+        }
+        data.extend_from_slice(&(cp.archives.len() as u32).to_be_bytes());
+        for lib in &cp.archives {
+            put(&mut data, &lib.binary.to_string_lossy());
+            put(
+                &mut data,
+                lib.source.as_deref().and_then(Path::to_str).unwrap_or(""),
+            );
+            put(&mut data, &lib.name);
         }
         self.with_process(&jdk.home, |process| {
             if jdk
@@ -279,6 +431,8 @@ mod tests {
             .current_dir(&root)
             .args(["-proc:none", "-encoding", "UTF-8", "-d", "."])
             .arg(src.join("src/FeatherJava.java"))
+            .arg(src.join("src/FeatherLombok.java"))
+            .arg(src.join("src/FeatherLibraries.java"))
             .arg(src.join("../tests/JavaProjectTest.java"))
             .status()
             .unwrap()

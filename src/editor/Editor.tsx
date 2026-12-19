@@ -78,8 +78,8 @@ function preferences(wb: Workbench, path: string, settings: Settings, library = 
     indentUnit.of(' '.repeat(settings.indent)),
     EditorState.tabSize.of(settings.indent),
     settings.wrap ? EditorView.lineWrapping : [],
-    !library && wb.pluginEnabled(path)
-      ? [assistance(wb, path, settings.suggest), navigation(wb, path, settings.keymap)]
+    wb.pluginEnabled(path)
+      ? [library ? [] : assistance(wb, path, settings.suggest), navigation(wb, path, settings.keymap)]
       : [],
     settings.sticky && wb.pluginEnabled(path) ? stickyHeaders : [],
     settings.minimap ? minimap : [],

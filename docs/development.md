@@ -32,6 +32,16 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 - Git 用例在临时仓库中验证暂存、自动提交、修订、历史、分支切换和冲突处理。
 - 编辑器用例覆盖补全、导航、分屏、引用、插件、快捷键、书签、自动保存、搜索和小窗口布局。Chromium 验证浏览器文件系统的保存冲突，WebKit 验证文件导入和下载。
 
+## Java 和 Maven 集成测试
+
+使用 JDK 21、Git、Cargo、curl、tar 和 unzip。在构建前端后运行以下命令。
+
+```sh
+FEATHER_MAVEN_IT=1 npm run test:e2e -- tests/maven.spec.ts
+```
+
+测试会下载真实 Apache Maven、Wrapper、插件、Lombok 和 CFR。每个用例有独立的项目、配置和本地仓库。私服用例只在回环地址临时监听，测试凭据按次生成。可使用 `FEATHER_TEST_MAVEN_HOME` 指定现有 Maven，也可用 `FEATHER_TEST_SEED` 指向隔离的预热测试仓库副本减少下载。默认测试不需要 Maven。原生集成用例只运行一次，工具窗口和普通目录在两个浏览器上分别验证。详见[验收报告](java-acceptance.md)。
+
 ## 添加界面语言
 
 前端和 Rust 共用 [src/i18n.json](../src/i18n.json)。在 `locales` 添加语言标签和该语言的自称，然后在 `messages` 的每条消息下补齐相同标签的译文。语言选择器会自动列出新语言。保留 `{line}` 等命名占位符，按目标语言的语序排列。
