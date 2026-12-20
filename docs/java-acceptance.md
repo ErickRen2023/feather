@@ -81,7 +81,8 @@ FEATHER_MAVEN_IT=1 npm run test:e2e
 ## 验证结果与边界
 
 - 全量 Playwright 回归共 166 条，161 条通过，0 条失败，耗时约 4 分钟。5 条纯原生用例仅在 Chromium 测试组运行一次，在 WebKit 测试组跳过重复执行。普通目录、内置示例、Maven 工具窗口及本地 JAR 反编译均在两种浏览器验证。
-- Vitest 通过 124 条，Rust 通过 19 条，仓库原有的 PR 脚本测试通过 5 条。TypeScript、Vite 生产构建、Rust 桌面端开发构建、Clippy、rustfmt 与改动文件的 Prettier 检查均通过。Vite 仍提示现有 `web-tree-sitter` 依赖中使用了 `eval`。
+- Vitest 通过 125 条，Rust 通过 19 条，仓库原有的 PR 脚本测试通过 5 条。TypeScript、Vite 生产构建、Rust 桌面端开发构建、Clippy、rustfmt 与改动文件的 Prettier 检查均通过。Vite 仍提示现有 `web-tree-sitter` 依赖中使用了 `eval`。
+- 在测试进程中限制读取 IntelliJ IDEA 自带的 Maven，使用空的 Feather 缓存。Chromium 和 WebKit 均验证设置页及工具窗口只显示「未找到 Maven」，未把备用下载版本显示为检测结果。
 - 修复了桌面异步测试暴露的 Git 状态刷新问题。提交完成后，在新状态到达前禁用修订选项，避免带出旧提交说明。两个浏览器各连续复测 3 次通过。
 - 一次全量运行中 Wrapper 没有返回 Maven 安装路径，未能稳定复现。使用新目录单独启动并重跑集成用例均通过。只对 Wrapper 明确报告的下载失败重试一次，校验失败或实际构建不自动重跑。
 

@@ -46,7 +46,7 @@ export type Build = {
   proxies?: string[]
 }
 export type Installation = {
-  source: 'local' | 'custom' | 'cached' | 'download' | 'invalid'
+  source: 'local' | 'custom' | 'cached' | 'missing' | 'invalid'
   path?: string
   version?: string | null
 }

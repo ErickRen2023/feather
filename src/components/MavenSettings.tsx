@@ -14,13 +14,16 @@ export function MavenSettings({ entries, changed }: { entries: Jdk[]; changed: (
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
   const [detected, setDetected] = useState<Installation>()
+  const [scanError, setScanError] = useState('')
   const [scanning, setScanning] = useState(false)
   async function scan() {
     setScanning(true)
+    setScanError('')
     try {
       setDetected(await detectMaven())
     } catch (e) {
-      setError(String(e))
+      setDetected(undefined)
+      setScanError(String(e))
     } finally {
       setScanning(false)
     }
@@ -37,6 +40,7 @@ export function MavenSettings({ entries, changed }: { entries: Jdk[]; changed: (
           {tr('maven.scan')}
         </button>
       </div>
+      {scanError && <p role="alert">{scanError}</p>}
       {detected && (
         <div className="maven-detected" role="status">
           <strong>{mavenLabel(detected)}</strong>
@@ -65,7 +69,6 @@ export function MavenSettings({ entries, changed }: { entries: Jdk[]; changed: (
               {tr(`maven.${key}`)}
               <input
                 value={config[key]}
-                placeholder={key === 'home' ? tr('maven.automatic') : undefined}
                 spellCheck={false}
                 autoComplete="off"
                 onChange={(e) => set({ ...config, [key]: e.target.value })}

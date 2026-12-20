@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { isPom, xmlIssues } from '../src/workspace/maven'
+import { locale, setLocale } from '../src/i18n'
+import { isPom, mavenLabel, xmlIssues } from '../src/workspace/maven'
+
+it('reports a missing Maven installation without suggesting a version', () => {
+  const original = locale()
+  try {
+    setLocale('zh-CN')
+    expect(mavenLabel({ source: 'missing' })).toBe('未找到 Maven')
+    setLocale('en')
+    expect(mavenLabel({ source: 'missing' })).toBe('Maven not found')
+  } finally {
+    setLocale(original)
+  }
+})
 
 describe('Maven XML diagnostics', () => {
   const issue = { kind: 'dependency', id: 'missing', pom: 'pom.xml', line: 2, column: 1 }

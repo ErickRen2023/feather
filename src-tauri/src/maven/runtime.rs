@@ -87,7 +87,7 @@ pub fn detect(dir: &Path, config: &Config) -> serde_json::Value {
     } else {
         let cache = download::distribution_path(&dir.join("tools/maven"), URL, Some(SHA));
         let Some(path) = executable(&cache) else {
-            return json!({"source":"download","version":"3.9.9"});
+            return json!({"source":"missing"});
         };
         ("cached", path)
     };

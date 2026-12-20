@@ -71,8 +71,16 @@ test('the desktop sample exposes Maven detection, example files and the automati
     await page.getByRole('button', { name: 'Java 语言设置' }).click()
     const auto = page.locator('.maven-settings .maven-detected')
     await expect(auto).toContainText('Maven')
-    await page.getByRole('button', { name: '自动检测 Maven' }).click()
+    await page.getByRole('button', { name: '重新检测' }).click()
+    const home = page.getByRole('textbox', { name: 'Maven 主目录' })
+    await expect(home).toHaveValue(f.home)
+    await expect(home).not.toHaveAttribute('placeholder')
     const installation = await api(native).mv<import('../src/workspace/maven').Installation>('detect')
+    if (installation.source === 'missing') {
+      expect(installation).toEqual({ source: 'missing' })
+      await expect(auto).toHaveText('未找到 Maven')
+      if (!f.home) await expect(panel.locator('.maven-detected')).toHaveText('未找到 Maven')
+    }
     if (installation.path) await expect(auto).toContainText(installation.path)
     if (installation.version) await expect(auto).toContainText(installation.version)
     expect(existsSync(join(f.folder, 'maven-lombok/target'))).toBe(false)
