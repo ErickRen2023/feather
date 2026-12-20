@@ -1,5 +1,5 @@
-// Launched by the selected JDK in source-file mode, from a private temporary directory.
-// Only parse and attribute the in-memory editor snapshot. Never generate classes or run processors.
+// Launched by the selected JDK in a private temporary directory. Only parse
+// and attribute snapshots. A trusted classpath can opt in to Lombok alone.
 import com.sun.source.tree.*;
 import com.sun.source.util.*;
 import java.io.*;
@@ -18,7 +18,7 @@ import org.w3c.dom.Node;
 class FeatherJava {
     private static final JavaCompiler COMPILER = ToolProvider.getSystemJavaCompiler();
     private static final List<String> OPTIONS = List.of("-proc:none", "-implicit:none", "-Xlint:none");
-    private static final int MAX_SOURCE = 5 * 1024 * 1024;
+    static final int MAX_SOURCE = 5 * 1024 * 1024;
 
     static String read(DataInputStream input) throws IOException {
         return new String(input.readNBytes(input.readInt()), StandardCharsets.UTF_8);
@@ -51,6 +51,7 @@ class FeatherJava {
     public static void main(String[] args) throws IOException {
         DataInputStream input = new DataInputStream(new BufferedInputStream(System.in));
         DataOutputStream output = new DataOutputStream(System.out);
+        System.setOut(new PrintStream(OutputStream.nullOutputStream()));
         sendReleases(output);
         while (true) {
             int pos;
@@ -62,11 +63,38 @@ class FeatherJava {
             int release = input.readInt();
             Locale locale = Locale.forLanguageTag(read(input));
             String root = read(input), path = read(input), text = read(input);
+            String context = read(input), cfr = read(input), lombok = read(input);
+            boolean managed = input.readBoolean();
+            List<String> roots = new ArrayList<>();
+            for (int n = input.readInt(); n > 0; n--) roots.add(read(input));
+            List<String[]> archives = new ArrayList<>();
+            for (int n = input.readInt(); n > 0; n--) archives.add(new String[]{read(input), read(input), read(input)});
             ByteArrayOutputStream response = new ByteArrayOutputStream();
             try {
-                analyze(root, path, text, pos, release, locale, new DataOutputStream(response));
+                Project project = new Project(root, context, managed);
+                for (String dir : roots) {
+                    Path source = Path.of(dir);
+                    if (Files.isDirectory(source) && source.toRealPath().startsWith(Path.of(root))) project.sources.add(source);
+                }
+                for (String[] archive : archives) {
+                    Path binary = Path.of(archive[0]);
+                    project.binaries.add(binary);
+                    if (!archive[1].isEmpty()) project.sourceJars.put(binary, Path.of(archive[1]));
+                    project.labels.put(binary, archive[2]);
+                }
+                FeatherLibraries libraries = new FeatherLibraries(project, cfr, pos == -4);
+                DataOutputStream out = new DataOutputStream(response);
+                Result result = new Result();
+                if (pos < -1) libraries.browse(pos, path, out);
+                else {
+                    analyze(project, libraries, root, path, text, pos, release, locale, lombok, result, out);
+                    out.writeInt(0);
+                }
+                out.writeInt(result.related);
+                if (result.related >= 0) out.writeInt(result.end);
+                out.writeInt(result.resolved ? 1 : 0);
                 response.writeTo(output);
-            } catch (Exception | StackOverflowError e) {
+            } catch (Exception | StackOverflowError | LinkageError e) {
                 output.writeInt(-1);
                 write(output, e.toString());
             }
@@ -76,25 +104,55 @@ class FeatherJava {
 
     static JavaFileObject source(String name, String text) throws Exception {
         URI uri = new URI("mem", null, "/" + name, null);
+        return snapshot(uri,text);
+    }
+
+    static JavaFileObject snapshot(URI uri, String text) {
         return new SimpleJavaFileObject(uri, JavaFileObject.Kind.SOURCE) {
             @Override public CharSequence getCharContent(boolean ignore) { return text; }
         };
     }
 
-    static void analyze(String root, String path, String text, int pos, int release, Locale locale, DataOutputStream out) throws Exception {
+    static class Result {
+        int related = -1, end;
+        boolean resolved;
+    }
+
+    static void analyze(Project project, FeatherLibraries libraries, String root, String path, String text,
+                        int pos, int release, Locale locale, String processor, Result result, DataOutputStream out) throws Exception {
         JavaFileObject file = source(path, text);
         List<Diagnostic<? extends JavaFileObject>> issues = new ArrayList<>();
         DiagnosticListener<JavaFileObject> listener = d -> {
             if (d.getKind() == Diagnostic.Kind.ERROR && file.equals(d.getSource()) && issues.size() < 100)
                 issues.add(d);
         };
-        try (StandardJavaFileManager files = COMPILER.getStandardFileManager(listener, null, StandardCharsets.UTF_8)) {
-            Project project = new Project(root, path);
+        boolean library = path.contains(":/");
+        try (StandardJavaFileManager files = COMPILER.getStandardFileManager(listener, null, StandardCharsets.UTF_8);
+                FeatherLombok lombok = processor.isEmpty() || library ? null : new FeatherLombok(processor)) {
             files.setLocationFromPaths(StandardLocation.CLASS_PATH, project.binaries);
             files.setLocationFromPaths(StandardLocation.SOURCE_PATH, project.sources);
             List<String> options = new ArrayList<>(OPTIONS);
-            if (release != 0) options.addAll(List.of("--release", Integer.toString(release)));
-            JavacTask task = (JavacTask) COMPILER.getTask(Writer.nullWriter(), files, listener, options, null, List.of(file));
+            if (release != 0 && !library) options.addAll(List.of("--release", Integer.toString(release)));
+            List<JavaFileObject> inputs = new ArrayList<>(List.of(file));
+            if (lombok != null) {
+                JavacTask discovery = (JavacTask) COMPILER.getTask(Writer.nullWriter(), files, d -> {}, options, null, List.of(file));
+                CompilationUnitTree original = FeatherLombok.collect(discovery, inputs, Path.of(root));
+                // Lombok may remove the annotation tree during transformation.
+                // Resolve a click on its type against the original compiler tree.
+                if (pos >= 0) {
+                    AtCursor cursor = new AtCursor(Trees.instance(discovery), original, pos);
+                    cursor.scan(original, null);
+                    if (cursor.hit instanceof TypeElement && cursor.hit.getKind() == ElementKind.ANNOTATION_TYPE
+                            && Trees.instance(discovery).getPath(cursor.hit) == null) {
+                        out.writeInt(0);
+                        if (!external(discovery, project, libraries, cursor.hit, release, out)) write(out, "");
+                        return;
+                    }
+                }
+                options.remove("-proc:none");
+            }
+            JavacTask task = (JavacTask) COMPILER.getTask(Writer.nullWriter(), files, listener, options, null, inputs);
+            if (lombok != null) lombok.enable(task);
             CompilationUnitTree unit = task.parse().iterator().next();
             task.analyze();
             out.writeInt(issues.size());
@@ -110,9 +168,17 @@ class FeatherJava {
                 AtCursor finder = new AtCursor(trees, unit, pos);
                 finder.scan(unit, null);
                 Element hit = finder.hit;
-                if (hit != null && hit.asType().getKind() != TypeKind.ERROR && trees.getPath(hit) == null
-                        && (hit instanceof TypeElement || hit.getEnclosingElement() instanceof TypeElement)) {
-                    if (external(task, project, hit, release, out)) return;
+                if (hit != null && hit.asType().getKind() != TypeKind.ERROR) {
+                    TreePath declaration = trees.getPath(hit);
+                    if (declaration == null && (hit instanceof TypeElement || hit.getEnclosingElement() instanceof TypeElement)) {
+                        if (external(task, project, libraries, hit, release, out)) return;
+                    } else if (declaration != null && (project.managed || library)) {
+                        if (local(trees, declaration, hit, root, path, lombok, result, out)) return;
+                    }
+                } else if (finder.checked && lombok != null) {
+                    // An unresolved generated call (e.g. AccessLevel.NONE) must
+                    // not fall through to an unrelated same-name index result.
+                    result.resolved = true;
                 }
             }
             write(out, "");
@@ -126,6 +192,7 @@ class FeatherJava {
         final CompilationUnitTree unit;
         final int pos;
         Element hit;
+        boolean checked;
 
         AtCursor(Trees trees, CompilationUnitTree unit, int pos) {
             this.trees = trees;
@@ -134,7 +201,14 @@ class FeatherJava {
         }
         void check(Tree node, Name name) {
             long end = trees.getSourcePositions().getEndPosition(unit, node);
-            if (end - name.length() <= pos && pos <= end) hit = trees.getElement(getCurrentPath());
+            if (end - name.length() <= pos && pos <= end) {
+                checked = true;
+                hit = trees.getElement(getCurrentPath());
+            }
+        }
+        @Override public Void visitMemberReference(MemberReferenceTree node, Void p) {
+            check(node, node.getName());
+            return super.visitMemberReference(node, p);
         }
         @Override public Void visitIdentifier(IdentifierTree node, Void p) {
             check(node, node.getName());
@@ -146,13 +220,12 @@ class FeatherJava {
         }
     }
 
-    static boolean external(JavacTask task, Project project, Element hit, int release, DataOutputStream out) throws Exception {
+    static boolean external(JavacTask task, Project project, FeatherLibraries libraries, Element hit, int release, DataOutputStream out) throws Exception {
         TypeElement owner = (TypeElement) (hit instanceof TypeElement ? hit : hit.getEnclosingElement());
         TypeElement top = owner;
         while (top.getEnclosingElement() instanceof TypeElement) top = (TypeElement) top.getEnclosingElement();
         String entry = top.getQualifiedName().toString().replace('.', '/');
         ModuleElement module = task.getElements().getModuleOf(top);
-        String archive = null, text = null;
         String moduleName = module == null || module.isUnnamed() ? null : module.getQualifiedName().toString();
         // --release 7/8 exposes pre-module symbols, but the installed sources are modular.
         if (moduleName == null && release > 0 && release < 9) {
@@ -166,34 +239,13 @@ class FeatherJava {
                 }
             }
         }
-        if (moduleName != null) {
-            Path home = Path.of(System.getProperty("java.home"));
-            String relative = moduleName + "/" + entry + ".java";
-            archive = "jdk:/" + moduleName;
-            for (String name : List.of("lib/src.zip", "src.zip")) {
-                text = fromZip(home.resolve(name), relative);
-                if (text != null) break;
-            }
-        } else {
-            for (Path jar : project.binaries) {
-                if (!Files.isRegularFile(jar)) continue;
-                try (ZipFile zip = new ZipFile(jar.toFile())) {
-                    if (zip.getEntry(entry + ".class") == null) continue;
-                } catch (IOException ignored) {
-                    continue;
-                }
-                archive = "jar:/" + jar.getFileName();
-                Path sources = project.sourceJars.get(jar);
-                if (sources != null) text = fromZip(sources, entry + ".java");
-                break;
-            }
-        }
-        if (archive == null) return false;
+        FeatherLibraries.Source source = libraries.find(moduleName, entry);
+        if (source == null) return false;
         String name = hit.getSimpleName().toString();
         if (hit.getKind() == ElementKind.CONSTRUCTOR) name = owner.getSimpleName().toString();
-        String path = archive + "/" + entry + ".java";
+        String path = source.path, text = source.text;
         int offset;
-        if (text == null) {
+        if (path.startsWith("api:/")) {
             // No attached sources. Show declarations from the class file, not invented bodies.
             StringBuilder api = new StringBuilder("// Binary API · ").append(owner.getQualifiedName()).append('\n');
             String header = owner.getKind().isInterface() ? "interface " : "class ";
@@ -212,14 +264,13 @@ class FeatherJava {
                 api.append(member).append(";\n");
             }
             text = api.append("}\n").toString();
-            path = "api:/" + path.substring(path.indexOf('/') + 1);
         } else {
             text = text.replace("\r\n", "\n").replace('\r', '\n');
-            offset = declaration(text, top.getSimpleName() + ".java", owner, hit, name);
+            offset = declaration(task, project, text, top.getSimpleName() + ".java", owner, hit, name);
         }
         if (offset < 0 || !text.startsWith(name, offset)) {
             name = owner.getSimpleName().toString();
-            offset = Math.max(0, text.indexOf(name));
+            offset = Math.max(0, classOffset(text,name));
         }
         write(out, path);
         write(out, text);
@@ -242,50 +293,116 @@ class FeatherJava {
         return null;
     }
 
-    static int declaration(String text, String file, TypeElement owner, Element hit, String name) throws Exception {
-        // Restrict name matching to declaration spans, never a Javadoc example or a call site.
+    static boolean local(Trees trees, TreePath declaration, Element hit, String root, String path,
+                         FeatherLombok lombok, Result result, DataOutputStream out) throws Exception {
+        CompilationUnitTree unit = declaration.getCompilationUnit();
+        URI uri = unit.getSourceFile().toUri();
+        String target = path;
+        if ("file".equals(uri.getScheme())) {
+            Path file = Path.of(uri).toRealPath();
+            if (root.isEmpty() || !file.startsWith(Path.of(root))) return false;
+            target = Path.of(root).relativize(file).toString().replace('\\','/');
+        }
+        int[] generated = lombok == null ? null : lombok.locate(trees, declaration);
+        int start, end;
+        if (generated != null) {
+            start = generated[0];
+            end = generated[1];
+            result.related = generated[2];
+            result.end = generated[3];
+        } else {
+            String name = hit.getSimpleName().toString();
+            start = nameOffset(unit, trees.getSourcePositions(), declaration.getLeaf(), name);
+            end = start + name.length();
+        }
+        if (start < 0 || end <= start) return false;
+        result.resolved = true;
+        write(out, target);
+        write(out, "");
+        out.writeInt(start);
+        out.writeInt(end);
+        return true;
+    }
+
+    // Use lexical search only *inside* the declaration selected by javac.
+    static int nameOffset(CompilationUnitTree unit, SourcePositions pos, Tree node, String name) {
+        int start = (int)pos.getStartPosition(unit,node), end = (int)pos.getEndPosition(unit,node);
+        if (start < 0 || end <= start || name.isEmpty()) return -1;
+        String token = "\\b(" + Pattern.quote(name) + ")\\b";
+        if (node instanceof ClassTree) token = "(?:class|interface|enum|record)\\s+" + token;
+        if (node instanceof MethodTree) {
+            MethodTree method = (MethodTree)node;
+            token += "\\s*\\(";
+            if (method.getReturnType() != null)
+                start = Math.max(start, (int)pos.getEndPosition(unit,method.getReturnType()));
+        }
+        if (node instanceof VariableTree) {
+            VariableTree variable = (VariableTree)node;
+            if (variable.getType() != null)
+                start = Math.max(start, (int)pos.getEndPosition(unit,variable.getType()));
+        }
+        try {
+            String content = unit.getSourceFile().getCharContent(true).toString();
+            if (start > end || end > content.length()) return -1;
+            Matcher match = Pattern.compile(token).matcher(content).region(start,end);
+            if (!match.find()) return -1;
+            int offset = match.start(1);
+            return offset - (int)content.substring(0,offset).chars().filter(c -> c == '\r').count();
+        } catch (IOException badFile) { return -1; }
+    }
+
+    static int classOffset(String text, String name) throws Exception {
+        try (var files = COMPILER.getStandardFileManager(null, null, null)) {
+            JavacTask task = (JavacTask)COMPILER.getTask(Writer.nullWriter(), files, d -> {}, OPTIONS, null,
+                    List.of(source(name + ".java",text)));
+            var unit = task.parse().iterator().next();
+            var positions = Trees.instance(task).getSourcePositions();
+            class ClassFinder extends TreeScanner<Void, Void> {
+                int start = -1;
+                @Override public Void visitClass(ClassTree node, Void unused) {
+                    if (name.contentEquals(node.getSimpleName()))
+                        start = nameOffset(unit,positions,node,name);
+                    return start < 0 ? super.visitClass(node,unused) : null;
+                }
+            }
+            ClassFinder finder = new ClassFinder();
+            finder.scan(unit,null);
+            return finder.start;
+        }
+    }
+
+    static List<String> parameters(JavacTask task, ExecutableElement symbol) {
+        List<String> result = new ArrayList<>();
+        for (var arg : symbol.getParameters()) result.add(task.getTypes().erasure(arg.asType()).toString());
+        return result;
+    }
+
+    static int declaration(JavacTask original, Project project, String text, String file,
+                           TypeElement owner, Element hit, String name) throws Exception {
         try (StandardJavaFileManager files = COMPILER.getStandardFileManager(null, null, null)) {
-            JavacTask parser = (JavacTask) COMPILER.getTask(Writer.nullWriter(), files, null, OPTIONS, null,
+            files.setLocationFromPaths(StandardLocation.CLASS_PATH, project.binaries);
+            JavacTask parser = (JavacTask) COMPILER.getTask(Writer.nullWriter(), files, d -> {}, OPTIONS, null,
                     List.of(source(file, text)));
             CompilationUnitTree unit = parser.parse().iterator().next();
-            SourcePositions positions = Trees.instance(parser).getSourcePositions();
-            class Finder extends TreeScanner<Void, Void> {
+            parser.analyze();
+            Trees trees = Trees.instance(parser);
+            List<String> signature = hit instanceof ExecutableElement ? parameters(original, (ExecutableElement)hit) : null;
+            class Finder extends TreePathScanner<Void,Void> {
                 int result = -1;
-                int best = -1;
                 @Override public Void visitClass(ClassTree type, Void p) {
-                    if (!type.getSimpleName().contentEquals(owner.getSimpleName())) return super.visitClass(type, p);
-                    if (hit instanceof TypeElement) {
-                        match(type, "\\b(?:class|interface|enum|record)\\s+(" + Pattern.quote(name) + ")\\b", 1);
-                    } else {
-                        for (Tree member : type.getMembers()) {
-                            if (member instanceof MethodTree && hit instanceof ExecutableElement) {
-                                MethodTree method = (MethodTree) member;
-                                ExecutableElement symbol = (ExecutableElement) hit;
-                                if (!method.getName().contentEquals(symbol.getSimpleName()) ||
-                                        method.getParameters().size() != symbol.getParameters().size()) continue;
-                                int score = 1;
-                                for (int i = 0; i < method.getParameters().size(); i++) {
-                                    String parameter = method.getParameters().get(i).getType().toString();
-                                    if (symbol.getParameters().get(i).asType().toString().endsWith(parameter)) score++;
-                                }
-                                match(member, "\\b(" + Pattern.quote(name) + ")\\s*\\(", score);
-                            } else if (member instanceof VariableTree &&
-                                    ((VariableTree) member).getName().contentEquals(name)) {
-                                match(member, "\\b(" + Pattern.quote(name) + ")\\b", 1);
-                            }
-                        }
+                    Element e = trees.getElement(getCurrentPath());
+                    if (!(e instanceof TypeElement) || !((TypeElement)e).getQualifiedName().contentEquals(owner.getQualifiedName()))
+                        return super.visitClass(type,p);
+                    if (hit instanceof TypeElement) result = nameOffset(unit, trees.getSourcePositions(), type, name);
+                    else for (Tree member : type.getMembers()) {
+                        Element candidate = trees.getElement(new TreePath(getCurrentPath(), member));
+                        if (candidate == null || candidate.getKind() != hit.getKind()
+                                || !candidate.getSimpleName().contentEquals(hit.getSimpleName())) continue;
+                        if (signature != null && !signature.equals(parameters(parser,(ExecutableElement)candidate))) continue;
+                        result = nameOffset(unit, trees.getSourcePositions(), member, name);
+                        break;
                     }
                     return null;
-                }
-                void match(Tree tree, String pattern, int score) {
-                    int start = (int) positions.getStartPosition(unit, tree);
-                    int end = (int) positions.getEndPosition(unit, tree);
-                    if (score <= best || start < 0 || end <= start) return;
-                    Matcher m = Pattern.compile(pattern).matcher(text).region(start, end);
-                    if (m.find()) {
-                        result = m.start(1);
-                        best = score;
-                    }
                 }
             }
             Finder finder = new Finder();
@@ -294,8 +411,10 @@ class FeatherJava {
         }
     }
 
-    // Resolve local files only. Never execute build scripts or fetch dependencies.
+    // Retain offline local discovery for unmanaged projects.
     static class Project {
+        final Map<Path,String> labels = new HashMap<>();
+        final boolean managed;
         final Set<Path> sources = new LinkedHashSet<>();
         final Set<Path> binaries = new LinkedHashSet<>();
         final Map<Path, Path> sourceJars = new HashMap<>();
@@ -303,10 +422,13 @@ class FeatherJava {
         final Path gradle = Path.of(System.getenv().getOrDefault("GRADLE_USER_HOME", home.resolve(".gradle").toString()),
                 "caches/modules-2/files-2.1");
 
-        Project(String root, String file) throws IOException {
+        Project(String root, String file) throws IOException { this(root,file,false); }
+        Project(String root, String file, boolean managed) throws IOException {
+            this.managed = managed;
+            if (managed) return;
             if (root.isEmpty()) return; // Single-file and example projects have no folder access.
             Path base = Path.of(root);
-            Path folder = base.resolve(file).normalize().getParent();
+            Path folder = file.isEmpty() ? base : base.resolve(file).normalize().getParent();
             while (folder != null && folder.startsWith(base)) {
                 if (folder.equals(base) || Files.isRegularFile(folder.resolve("pom.xml"))
                         || Files.isRegularFile(folder.resolve("build.gradle"))

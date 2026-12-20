@@ -9,6 +9,10 @@ Feather 内置的多语言天气应用示例。桌面版将示例保存在应用
 - 在 [analyze.py](tools/analyze.py) 中重按 `to_celsius`，查看另一个 Python 文件。
 - 在 [format.ts](src/utils/format.ts) 的 `toCelsius` 定义处按 Shift + F12 查看调用。点选一行即可跳转，点击「在引用栏展示」可保留列表。
 
+## Maven 和 Lombok
+
+桌面版会自动识别 [maven-lombok](maven-lombok/MAVEN.md)。展开右侧 **Maven**，核对目录并信任导入。打开 `LombokDemo.java`，按住 ⌘ 或 Ctrl 点击 `builder()`、`getCelsius()` 和 `isRaining()`。点击「运行示例测试」即可执行 3 个 JUnit 测试。
+
 ## 一年的天气
 
 打开 [WeatherYear.java](tools/WeatherYear.java)，滚动到文件中间。编辑器顶部会依次显示外层类、季度和月份。点击吸顶行可以回到对应声明。

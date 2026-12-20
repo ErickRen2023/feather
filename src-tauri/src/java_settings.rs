@@ -17,6 +17,7 @@ pub enum Request {
     Status,
     Add,
     Scan,
+    Download { version: u16 },
     Use { home: Option<PathBuf> },
     Standard { home: PathBuf, release: Option<u16> },
     Rename { home: PathBuf, name: String },
@@ -236,12 +237,55 @@ pub fn configured(dir: &Path) -> Result<Option<Profile>, String> {
     Ok(profile)
 }
 
+pub fn runner(dir: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some(home) = home {
+        return Registry::load(dir, true)?
+            .entries
+            .into_iter()
+            .find(|p| p.home == home && inspect(&p.home).is_some())
+            .map(|p| p.home)
+            .ok_or_else(|| tr("java.notListed").into());
+    }
+    Ok(configured(dir)?.ok_or(tr("java.reselect"))?.home)
+}
+
+pub fn project(dir: &Path, level: Option<&str>) -> Result<Option<Profile>, String> {
+    let Some(major) = level.and_then(|v| v.trim_start_matches("1.").parse::<u16>().ok()) else {
+        return configured(dir);
+    };
+    let registry = Registry::load(dir, true)?;
+    if registry.active.is_some() {
+        return configured(dir);
+    }
+    if let Some(p) = registry
+        .entries
+        .iter()
+        .find(|p| inspect(&p.home).is_some_and(|i| i.major == major))
+    {
+        return Ok(Some(p.clone()));
+    }
+    let mut selected = configured(dir)?;
+    if let Some(p) = &mut selected {
+        if p.release.is_none() && major >= 8 && inspect(&p.home).is_some_and(|i| i.major > major) {
+            p.release = Some(major);
+        }
+    }
+    Ok(selected)
+}
+
 pub fn configure(
     dir: &Path,
     request: Request,
     selected: Option<&Path>,
     probe: impl FnOnce(&Path) -> Result<Vec<u16>, String>,
 ) -> Result<Settings, String> {
+    let downloaded;
+    let (request, selected) = if let Request::Download { version } = request {
+        downloaded = crate::download::jdk(dir, version)?;
+        (Request::Add, Some(downloaded.as_path()))
+    } else {
+        (request, selected)
+    };
     let request = match request {
         Request::Add if selected.is_none() => Request::Status,
         other => other,
@@ -252,6 +296,7 @@ pub fn configure(
     let mut standard = None;
     match request {
         Request::Status => (),
+        Request::Download { .. } => unreachable!(),
         Request::Scan => registry.scan(),
         Request::Add => {
             if let Some(path) = selected {

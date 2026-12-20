@@ -609,7 +609,7 @@ export default function GitPanel({ wb, close, choose }: Props) {
                         <input
                           type="checkbox"
                           checked={amend}
-                          disabled={!status.head || !!status.operation}
+                          disabled={busy || !status.head || !!status.operation}
                           onChange={toggleAmend}
                         />
                         {tr('git.amendLast')}

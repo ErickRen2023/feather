@@ -727,10 +727,15 @@ dependencies = [
 name = "feather"
 version = "0.0.2-beta"
 dependencies = [
+ "libc",
  "objc2",
  "objc2-app-kit",
+ "quick-xml",
+ "regex",
  "serde",
  "serde_json",
+ "sha2",
+ "shlex",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

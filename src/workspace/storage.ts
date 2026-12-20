@@ -44,7 +44,7 @@ const ignored = new Set([
   '.next',
   'target',
 ])
-const example = import.meta.glob('/examples/nimbus/**/*', {
+const example = import.meta.glob(['/examples/nimbus/**/*', '!/examples/nimbus/**/target/**'], {
   eager: true,
   query: '?raw',
   import: 'default',

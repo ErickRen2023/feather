@@ -17,18 +17,44 @@ export type JavaSettings = {
 }
 export type JdkRequest =
   | { kind: 'status' | 'add' | 'scan' }
+  | { kind: 'download'; version: number }
   | { kind: 'use'; home: string | null }
   | { kind: 'standard'; home: string; release: number | null }
   | { kind: 'rename'; home: string; name: string }
   | { kind: 'remove'; home: string }
 export type JavaSource = Location & { text: string }
-type Report = { issues: Issue[]; target: JavaSource | null }
+type Report = {
+  issues: Issue[]
+  target: JavaSource | null
+  entries: LibraryEntry[]
+  related: [number, number] | null
+  resolved: boolean
+}
 
 export function jdk(request: JdkRequest) {
   return invoke<JavaSettings>('java_jdk', { request })
 }
 
-export function analyzeJava(id: number | undefined, path: string, text: string, pos?: number) {
+export function analyzeJava(
+  id: number | undefined,
+  path: string,
+  text: string,
+  pos?: number,
+  context?: string,
+) {
   if (!isTauri()) return null
-  return invoke<Report | null>('java_analyze', { id: id ?? null, path, text, pos: pos ?? null })
+  return invoke<Report | null>('java_analyze', {
+    id: id ?? null,
+    query: { path, text, pos: pos ?? null, context },
+  })
+}
+
+export type LibraryEntry = { path: string; name: string; folder: boolean; sources: boolean }
+export function library(
+  id: number,
+  context: string,
+  operation: 'roots' | 'children' | 'open',
+  path = '',
+) {
+  return invoke<Report | null>('java_analyze', { id, query: { operation, context, path } })
 }

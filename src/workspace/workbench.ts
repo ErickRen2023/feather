@@ -8,6 +8,7 @@ import {
   remapBookmarks,
   orderMarks,
 } from './bookmarks'
+import { MavenSession, isPom } from './maven'
 import { GitSession } from './git'
 import { pluginFor } from '../language/plugins'
 import { Transaction } from '@codemirror/state'
@@ -30,6 +31,7 @@ export type Buffer = {
   composing?: boolean
   reload?: number
   library?: boolean
+  context?: string
 }
 export type Panel = 'project' | 'search' | 'structure' | 'bookmarks'
 export type ResultPanel = 'issues' | 'references' | 'definitions' | 'related'
@@ -89,6 +91,35 @@ export class Workbench {
     this.listeners.forEach((cb) => cb())
   }
   git!: GitSession
+  maven?: MavenSession
+  libraryRevision = 0
+  associated?: Location
+
+  libraryContexts() {
+    if (this.project.nativeId === undefined || this.project.single || !this.pluginEnabled('Main.java'))
+      return
+    if (!this.maven?.poms.length && !this.project.entries.some((e) => e.path.endsWith('.java'))) return
+    return this.maven?.modules.map((m) => ({ name: m.name, context: m.pom })) ?? []
+  }
+  private startMaven() {
+    this.maven?.dispose()
+    const project = this.project
+    this.maven =
+      project.nativeId !== undefined && !project.single && this.pluginEnabled('Main.java')
+        ? new MavenSession(
+            project,
+            () => {
+              if (this.project === project) this.notify()
+            },
+            () => {
+              if (this.project === project) {
+                this.invalidateLibraries()
+                void this.reloadPoms(project)
+              }
+            },
+          )
+        : undefined
+  }
   project: Storage
   client!: LanguageClient
   tabs: Buffer[] = []
@@ -152,7 +183,9 @@ export class Workbench {
     return !plugin || !this.disabledPlugins.includes(plugin.id)
   }
   setPlugins(disabled: string[]) {
+    const java = this.pluginEnabled('Main.java')
     this.disabledPlugins = disabled
+    if (java !== this.pluginEnabled('Main.java')) this.startMaven()
     this.dismissCandidates()
     this.symbols = []
     this.issues = []
@@ -183,6 +216,8 @@ export class Workbench {
     this.navigating++
     this.analysis++
     this.project = project
+    this.associated = undefined
+    this.startMaven()
     this.git = new GitSession(
       project,
       () => {
@@ -209,7 +244,9 @@ export class Workbench {
     this.symbols = []
     this.issues = []
     this.expanded = new Set(
-      project.mode === 'example' ? ['', 'src', 'src/services', 'src/utils', 'tools'] : ['', 'src'],
+      project.mode === 'example'
+        ? ['', 'maven-lombok', 'src', 'src/services', 'src/utils', 'tools']
+        : ['', 'src'],
     )
     this.client?.dispose()
     this.client = new LanguageClient()
@@ -271,7 +308,7 @@ export class Workbench {
     this.inspect(0)
     this.notify()
   }
-  async refresh(reloadClean = false) {
+  async refresh(reloadClean = false, fromMaven = false) {
     const project = this.project
     try {
       const listing = await project.list()
@@ -297,6 +334,8 @@ export class Workbench {
       }
       this.dismissCandidates()
       Object.assign(project, listing)
+      if (!fromMaven && (this.maven?.poms.length || listing.entries.some((e) => isPom(e.path))))
+        this.maven?.invalidate()
       this.generation++
       this.client?.dispose()
       this.client = new LanguageClient()
@@ -320,6 +359,7 @@ export class Workbench {
     if (folder) await this.project.mkdir(path)
     else await this.project.write(path, '')
     this.project.entries = [...this.project.entries, { path, folder, size: 0 }]
+    this.maven?.saved(path)
     this.reveal(path)
     if (!folder) {
       this.git.saved(path, '')
@@ -644,7 +684,10 @@ export class Workbench {
       await project.write(path, raw, buffer.original)
       buffer.original = raw
       buffer.saved = text
-      if (this.project === project) this.git.saved(path, raw)
+      if (this.project === project) {
+        this.git.saved(path, raw)
+        this.maven?.saved(path)
+      }
       buffer.saveError = undefined
       if (!silent && this.project === project) {
         this.alert(
@@ -665,6 +708,25 @@ export class Workbench {
       return false
     }
   }
+  private async reloadPoms(project: Storage) {
+    const paths = new Set(this.maven?.poms)
+    const current = project.entries.filter((e) => !e.folder && isPom(e.path))
+    if (current.length !== paths.size || current.some((e) => !paths.has(e.path))) {
+      await this.refresh(true, true)
+      return
+    }
+    for (const b of this.tabs) {
+      if (!paths.has(b.path) || this.needsSave(b)) continue
+      const raw = await project.read(b.path).catch(() => null)
+      if (project !== this.project) return
+      if (raw !== null && raw !== b.original && this.tabs.includes(b) && !this.needsSave(b)) {
+        this.replaceBuffer(b.path, raw)
+        this.inspect(0)
+        this.notify()
+      }
+    }
+  }
+
   private replaceBuffer(path: string, raw: string | null) {
     const b = this.tabs.find((t) => t.path === path)
     if (b) {
@@ -692,6 +754,7 @@ export class Workbench {
   }
   changed(b: Buffer, text: string) {
     if (b.library) return
+    this.associated = undefined
     this.dismissCandidates()
     const before = dirty(b)
     b.text = text
@@ -706,6 +769,12 @@ export class Workbench {
     if (b && !b.library) this.sendDocument(b.path, b.text)
   }
   jdkChanged() {
+    this.invalidateLibraries()
+    if (this.maven?.poms.length) this.maven.invalidate()
+  }
+  private invalidateLibraries() {
+    this.libraryRevision++
+    this.associated = undefined
     this.javaError = ''
     this.dismissCandidates()
     for (const group of this.panes) {
@@ -716,7 +785,7 @@ export class Workbench {
     this.libraries.clear()
     this.inspect(0)
   }
-  private openLibrary({ path, text, from, to }: JavaSource) {
+  openLibrary({ path, text, from, to }: JavaSource, context: string) {
     if (!this.libraries.has(path)) {
       // Retain recently closed sources for Back/Forward, even across split panes.
       if (this.libraries.size >= 16) {
@@ -727,7 +796,7 @@ export class Workbench {
           break
         }
       }
-      this.libraries.set(path, { path, text, saved: text, original: text, library: true })
+      this.libraries.set(path, { path, text, saved: text, original: text, library: true, context })
     }
     return this.open(path, { path, from, to })
   }
@@ -742,6 +811,8 @@ export class Workbench {
       try {
         const result = await this.client.ask('inspect', b.path)
         if (seq !== this.analysis || b !== this.active) return
+        if (this.maven && isPom(b.path) && !dirty(b))
+          result.issues.push(...this.maven.issues(b.path, b.text))
         if (pluginFor(b.path)?.id === 'Java') {
           try {
             const native = await analyzeJava(this.project.nativeId, b.path, b.text)
@@ -819,7 +890,8 @@ export class Workbench {
   async navigate(pos: number, explicitReferences = false) {
     this.dismissCandidates()
     const b = this.active
-    if (!b || b.library) return
+    if (!b || (b.library && explicitReferences)) return
+    this.associated = undefined
     if (!this.pluginEnabled(b.path)) {
       this.alert(tr('plugin.off', { name: pluginFor(b.path)!.id }))
       return
@@ -836,16 +908,20 @@ export class Workbench {
       let refs = explicitReferences
       let hits: Location[] = []
       if (!refs) {
-        hits = await this.client.ask('definition', b.path, pos)
+        if (!b.library) hits = await this.client.ask('definition', b.path, pos)
         if (stale()) return
         refs = hits.some((h) => h.path === b.path && h.from <= pos && pos <= h.to)
         if (!refs && word && pluginFor(b.path)?.id === 'Java') {
           let target: JavaSource | null | undefined
+          const context = b.context ?? b.path
           try {
-            const report = await analyzeJava(this.project.nativeId, b.path, b.text, pos)
+            const report = await analyzeJava(this.project.nativeId, b.path, b.text, pos, context)
             if (stale()) return
             if (!report && !hits.length) return this.alert(tr('java.requiresDesktop'))
             target = report?.target
+            if (report?.resolved) hits = []
+            if (target && report?.related)
+              this.associated = { path: target.path, from: report.related[0], to: report.related[1] }
           } catch (error) {
             if (stale()) return
             if (!hits.length) return this.alert(error)
@@ -856,7 +932,8 @@ export class Workbench {
               annotations: navigating.of(true),
               effects: closeHoverTooltips,
             })
-            return void this.openLibrary(target)
+            if (!target.text || target.path === b.path) return void this.open(target.path, target)
+            return void this.openLibrary(target, context)
           }
         }
       }

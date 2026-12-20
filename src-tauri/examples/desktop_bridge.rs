@@ -1,5 +1,7 @@
 // Test-only stdin adapter for the browser integration suite. Uses the same
 // commands as the desktop webview with a temporary folder supplied by the test.
+#[path = "../src/download.rs"]
+mod download;
 #[path = "../src/git.rs"]
 mod git;
 #[path = "../src/i18n.rs"]
@@ -8,15 +10,25 @@ mod i18n;
 mod java;
 #[path = "../src/java_settings.rs"]
 mod java_settings;
+#[path = "../src/libraries.rs"]
+mod libraries;
+#[path = "../src/maven/mod.rs"]
+mod maven;
 #[path = "../src/project.rs"]
 mod project;
 use serde_json::{json, Value};
 
-fn handle(input: Value) -> Result<Value, String> {
+struct Desktop {
+    root: project::Root,
+    java: java::Service,
+    maven: maven::Service,
+    config: std::path::PathBuf,
+}
+
+fn handle(desktop: &Desktop, input: Value) -> Result<Value, String> {
     i18n::select(input["locale"].as_str().unwrap_or("en"));
-    let dir = std::env::args_os().nth(1).expect("test repository");
-    let root = project::Root::new(dir.into(), false)?;
-    let config = root.directory()?.join(".test-jdk");
+    let root = &desktop.root;
+    let config = &desktop.config;
     let path = input["path"].as_str().unwrap_or_default();
     let output = match input["cmd"].as_str().unwrap_or_default() {
         "set_language" => Value::Null,
@@ -38,29 +50,26 @@ fn handle(input: Value) -> Result<Value, String> {
                 None
             };
             json!(java_settings::configure(
-                &config,
+                config,
                 request,
                 selected.as_deref(),
                 |home| java::Service::default().releases(home)
             )?)
         }
-        "java_analyze" => {
-            let Some(jdk) = java_settings::configured(&config)? else {
-                return Ok(Value::Null);
-            };
-            root.resolve(path)?;
-            let service = java::Service::default();
-            let result = service.analyze(
-                &jdk,
-                Some(root.directory()?),
-                path,
-                input["text"].as_str().unwrap(),
-                input["pos"].as_u64().map(|n| n as u32),
-            )?;
-            json!(result)
-        }
+        "maven_action" => desktop.maven.action(
+            root,
+            config,
+            serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?,
+            || true,
+        )?,
+        "java_analyze" => json!(desktop.java.query(
+            config,
+            Some(root),
+            &desktop.maven.model(root.id),
+            serde_json::from_value(input["query"].clone()).map_err(|e| e.to_string())?
+        )?),
         "git_action" => json!(git::run(
-            &root,
+            root,
             serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?
         )?),
         "read_file" => json!(root.read(path)?),
@@ -79,12 +88,34 @@ fn handle(input: Value) -> Result<Value, String> {
     Ok(output)
 }
 fn main() {
-    let input: Value = serde_json::from_reader(std::io::stdin()).unwrap();
-    println!(
-        "{}",
-        match handle(input) {
-            Ok(data) => json!({"data":data}),
-            Err(error) => json!({"error":error}),
+    use std::io::BufRead;
+    let dir = std::env::args_os().nth(1).expect("test repository");
+    let root = project::Root::new(dir.into(), false).unwrap();
+    let config = std::env::args_os()
+        .nth(2)
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| root.directory().unwrap().join(".test-jdk"));
+    let maven = maven::Service::default();
+    maven.reset(root.id);
+    let desktop = Desktop {
+        root,
+        config,
+        java: java::Service::default(),
+        maven,
+    };
+    // Newline-delimited multiplexing allows tests to cancel and poll a running task.
+    std::thread::scope(|scope| {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            let input: Value = serde_json::from_str(&line).unwrap();
+            let desktop = &desktop;
+            scope.spawn(move || {
+                let ticket = input["ticket"].clone();
+                let response = match handle(desktop, input) {
+                    Ok(data) => json!({"ticket":ticket,"data":data}),
+                    Err(error) => json!({"ticket":ticket,"error":error}),
+                };
+                println!("{response}");
+            });
         }
-    );
+    });
 }

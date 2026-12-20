@@ -208,7 +208,8 @@ function EditorGroup({
             <div className="crumbs">
               {b.library ? (
                 <span title={b.path}>
-                  <LockKeyhole size={13} /> {parent(b.path)} <ChevronRight size={13} />
+                  <LockKeyhole size={13} /> {parent(b.path).replace(/\/[a-f0-9-]{36}\//, '/')}{' '}
+                  <ChevronRight size={13} />
                 </span>
               ) : (
                 !wb.project.single && (
@@ -265,6 +266,15 @@ function EditorGroup({
                   </button>
                 )}
               </div>
+            )}
+            {active && wb.associated?.path === b.path && (
+              <button className="java-associated" onClick={() => void wb.open(b.path, wb.associated)}>
+                <span className="truncate">
+                  {tr('libraries.associated', {
+                    name: b.text.slice(wb.associated.from, wb.associated.to),
+                  })}
+                </span>
+              </button>
             )}
             {active && !b.library && (
               <button

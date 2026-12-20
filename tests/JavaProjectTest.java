@@ -1,6 +1,8 @@
+import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.jar.*;
 
 // Exercise the same local dependency discovery without touching the user's caches.
 class JavaProjectTest {
@@ -29,5 +31,34 @@ class JavaProjectTest {
         assert firstSource.equals(project.sourceJars.get(first));
         assert secondSource.equals(project.sourceJars.get(second));
         assert new FeatherJava.Project("", "App.java").binaries.isEmpty();
+
+        // The library browser can still show declarations without sources,
+        // network access, or a previously installed decompiler.
+        try (var jar = new JarOutputStream(Files.newOutputStream(first))) {
+            jar.putNextEntry(new JarEntry("JavaProjectTest.class"));
+            Files.copy(root.resolve("JavaProjectTest.class"), jar);
+        }
+        var libs = new FeatherLibraries(project, "", true);
+        var listing = browse(libs, -2, "");
+        assert listing.readInt() == 0 && FeatherJava.read(listing).isEmpty();
+        int count = listing.readInt();
+        String prefix = null;
+        for (int i = 0; i < count; i++) {
+            String path = FeatherJava.read(listing);
+            if (FeatherJava.read(listing).equals("lib-1.0.jar")) prefix = path;
+            listing.readInt();
+            listing.readInt();
+        }
+        assert prefix != null;
+        var opened = browse(libs, -4, prefix + "JavaProjectTest.class");
+        assert opened.readInt() == 0;
+        assert FeatherJava.read(opened).startsWith("api:/");
+        assert FeatherJava.read(opened).contains("main(java.lang.String[])");
+    }
+
+    static DataInputStream browse(FeatherLibraries libs, int operation, String path) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        libs.browse(operation, path, new DataOutputStream(bytes));
+        return new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()));
     }
 }

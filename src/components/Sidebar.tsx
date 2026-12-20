@@ -1,3 +1,4 @@
+import { ExternalLibraries } from './ExternalLibraries'
 import { tr, locale, type Locale } from '../i18n'
 import { useState, useEffect, useLayoutEffect, memo, useMemo, useRef } from 'react'
 import {
@@ -96,6 +97,7 @@ const Tree = memo(function Tree({ wb, entries, active, modified, expanded, openM
           </button>
         )
       })}
+      <ExternalLibraries wb={wb} />
     </div>
   )
 })

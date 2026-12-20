@@ -1,10 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use crate::i18n::tr;
 
+mod download;
 mod git;
 mod i18n;
 mod java;
 mod java_settings;
+mod libraries;
+mod maven;
 #[cfg(target_os = "macos")]
 mod menu;
 mod project;
@@ -47,6 +50,7 @@ fn set_language(_app: tauri::AppHandle, locale: String) -> Result<(), String> {
 async fn choose_project(
     app: tauri::AppHandle,
     state: State<'_, ActiveProject>,
+    maven: State<'_, maven::Service>,
     pending: State<'_, PendingPath>,
     single: bool,
     external: bool,
@@ -88,6 +92,7 @@ async fn choose_project(
     .await
     .map_err(|e| e.to_string())??;
     if let Some((root, snapshot)) = next {
+        maven.reset(root.id);
         *state.0.lock().unwrap() = Some(root);
         return Ok(Some(snapshot));
     }
@@ -98,6 +103,7 @@ async fn choose_project(
 async fn open_example(
     app: tauri::AppHandle,
     state: State<'_, ActiveProject>,
+    maven: State<'_, maven::Service>,
     files: Vec<(String, Option<String>)>,
 ) -> Result<Snapshot, String> {
     let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -111,6 +117,7 @@ async fn open_example(
     })
     .await
     .map_err(|e| e.to_string())??;
+    maven.reset(root.id);
     *state.0.lock().unwrap() = Some(root);
     Ok(snapshot)
 }
@@ -211,23 +218,47 @@ async fn java_analyze(
     app: tauri::AppHandle,
     state: State<'_, ActiveProject>,
     id: Option<u64>,
-    path: String,
-    text: String,
-    pos: Option<u32>,
+    query: libraries::Query,
 ) -> Result<Option<java::Report>, String> {
     let config = app.path().app_config_dir().map_err(|e| e.to_string())?;
     let project = id.map(|id| state.get(id)).transpose()?;
+    let model = app.state::<maven::Service>().model(id.unwrap_or_default());
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(jdk) = java_settings::configured(&config)? else {
-            return Ok(None);
-        };
-        if let Some(root) = &project {
-            root.resolve(&path)?;
-        }
-        let folder = project.as_ref().and_then(|p| p.directory().ok());
         app.state::<java::Service>()
-            .analyze(&jdk, folder, &path, &text, pos)
-            .map(Some)
+            .query(&config, project.as_ref(), &model, query)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn maven_action(
+    app: tauri::AppHandle,
+    state: State<'_, ActiveProject>,
+    id: Option<u64>,
+    request: maven::Request,
+) -> Result<serde_json::Value, String> {
+    let config = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let project = id.map(|id| state.get(id)).transpose()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if matches!(
+            request,
+            maven::Request::Settings | maven::Request::Detect | maven::Request::Configure { .. }
+        ) {
+            return maven::preferences(&config, request);
+        }
+        let root = project.ok_or(tr("project.required"))?;
+        app.state::<maven::Service>()
+            .action(&root, &config, request, || {
+                app.dialog()
+                    .message(
+                        tr("maven.trustHint")
+                            .replace("{path}", &root.directory().unwrap().display().to_string()),
+                    )
+                    .title(tr("maven.trust"))
+                    .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+                    .blocking_show()
+            })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -303,11 +334,13 @@ fn main() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(ActiveProject::default())
         .manage(java::Service::default())
+        .manage(maven::Service::default())
         .invoke_handler(tauri::generate_handler![
             set_language,
             titlebar_metrics,
             java_jdk,
             java_analyze,
+            maven_action,
             git_action,
             choose_project,
             open_example,
