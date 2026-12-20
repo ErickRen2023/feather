@@ -4,12 +4,16 @@
 mod download;
 #[path = "../src/git.rs"]
 mod git;
+#[path = "../src/go/mod.rs"]
+mod go;
 #[path = "../src/i18n.rs"]
 mod i18n;
 #[path = "../src/java.rs"]
 mod java;
 #[path = "../src/java_settings.rs"]
 mod java_settings;
+#[path = "../src/job.rs"]
+mod job;
 #[path = "../src/libraries.rs"]
 mod libraries;
 #[path = "../src/maven/mod.rs"]
@@ -22,6 +26,7 @@ struct Desktop {
     root: project::Root,
     java: java::Service,
     maven: maven::Service,
+    go: go::Service,
     config: std::path::PathBuf,
 }
 
@@ -56,6 +61,12 @@ fn handle(desktop: &Desktop, input: Value) -> Result<Value, String> {
                 |home| java::Service::default().releases(home)
             )?)
         }
+        "go_action" => desktop.go.action(
+            root,
+            config,
+            serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?,
+            || true,
+        )?,
         "maven_action" => desktop.maven.action(
             root,
             config,
@@ -88,7 +99,7 @@ fn handle(desktop: &Desktop, input: Value) -> Result<Value, String> {
     Ok(output)
 }
 fn main() {
-    use std::io::BufRead;
+    use std::io::{BufRead, Write};
     let dir = std::env::args_os().nth(1).expect("test repository");
     let root = project::Root::new(dir.into(), false).unwrap();
     let config = std::env::args_os()
@@ -97,11 +108,14 @@ fn main() {
         .unwrap_or_else(|| root.directory().unwrap().join(".test-jdk"));
     let maven = maven::Service::default();
     maven.reset(root.id);
+    let go = go::Service::default();
+    go.reset(root.id);
     let desktop = Desktop {
         root,
         config,
         java: java::Service::default(),
         maven,
+        go,
     };
     // Newline-delimited multiplexing allows tests to cancel and poll a running task.
     std::thread::scope(|scope| {
@@ -114,7 +128,8 @@ fn main() {
                     Ok(data) => json!({"ticket":ticket,"data":data}),
                     Err(error) => json!({"ticket":ticket,"error":error}),
                 };
-                println!("{response}");
+                // The webview may close while a language request is completing.
+                let _ = writeln!(std::io::stdout().lock(), "{response}");
             });
         }
     });

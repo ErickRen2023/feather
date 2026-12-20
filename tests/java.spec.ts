@@ -220,6 +220,8 @@ test.describe('desktop Java', () => {
   })
 
   test('resolves a real local JAR with sources and a binary-only class', async ({ page: p }) => {
+    // An empty project cache requires the first-use CFR download before the binary opens.
+    test.setTimeout(90000)
     const bin = join(folder, 'classes'),
       libs = join(folder, 'libs')
     mkdirSync(libs)
@@ -262,7 +264,7 @@ test.describe('desktop Java', () => {
       .getByText('Binary', { exact: true })
       .first()
       .click({ modifiers: [mod] })
-    await expect(active(p)).toContainText('Binary.java')
+    await expect(active(p)).toContainText('Binary.java', { timeout: 60000 })
     await expect(p.locator('.save-status')).toContainText('类声明')
     await expect(code(p)).toContainText('message()')
   })

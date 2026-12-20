@@ -1,3 +1,4 @@
+import { goGutter } from './goGutter'
 import { tr, locale } from '../i18n'
 import { memo, useLayoutEffect, useRef } from 'react'
 import { EditorState, Compartment, Prec, RangeSet } from '@codemirror/state'
@@ -49,6 +50,7 @@ import { minimap, minimapRefresh } from './minimap'
 const languageUI = new Compartment(),
   lang = new Compartment(),
   prefs = new Compartment(),
+  goActions = new Compartment(),
   markers = new Compartment()
 const marker = new (class extends GutterMarker {
   elementClass = 'cm-bookmarked'
@@ -129,23 +131,32 @@ type Props = {
   buffer: Buffer
   settings: Settings
   group: Pane
+  goRevision?: number
   marks: readonly Bookmark[]
   onMenu: (type: 'gutter' | 'code', x: number, y: number, pos: number) => void
 }
-export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, group, onMenu }: Props) {
+export const Editor = memo(function Editor({
+  wb,
+  buffer: b,
+  settings,
+  marks,
+  group,
+  onMenu,
+  goRevision,
+}: Props) {
   const host = useRef<HTMLDivElement>(null)
   const language = locale()
   useLayoutEffect(() => {
     const revision = b.reload
     const saved = group.positions.get(b)
     group.positions.delete(b)
-    const state =
+    let state =
       saved?.state ??
       EditorState.create({
-        doc: b.text,
+        doc: b.beforeFormat ?? b.text,
         extensions: [
           languageUI.of(editorLanguage()),
-          b.library
+          b.library || wb.isReadOnly(b.path)
             ? [
                 EditorState.readOnly.of(true),
                 EditorView.editable.of(false),
@@ -177,6 +188,7 @@ export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, gro
           lang.of([]),
           prefs.of([]),
           markers.of([]),
+          goActions.of([]),
           Prec.highest(
             keymap.of(
               completionKeymap.filter((k) => k.run !== acceptCompletion && k.run !== startCompletion),
@@ -198,6 +210,14 @@ export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, gro
           EditorView.updateListener.of((u) => wb.onEdit(b, u)),
         ],
       })
+    if (!saved && b.beforeFormat !== undefined) {
+      state = state.update({
+        changes: { from: 0, to: state.doc.length, insert: b.text },
+        selection: { anchor: 0 },
+        userEvent: 'input.format',
+      }).state
+      b.beforeFormat = undefined
+    }
     const view = new EditorView({ state, parent: host.current! })
     group.view = view
     if (saved) {
@@ -235,6 +255,10 @@ export const Editor = memo(function Editor({ wb, buffer: b, settings, marks, gro
       if (focused instanceof HTMLElement && focused.isConnected) focused.focus({ preventScroll: true })
     }
   }, [b, group, language])
+  useLayoutEffect(() => {
+    const view = group.view
+    if (view) view.dispatch({ effects: goActions.reconfigure(goGutter(wb, b.path)) })
+  }, [wb, b, group, goRevision, language, settings.disabledPlugins])
   useLayoutEffect(() => {
     const view = group.view
     if (view) view.dispatch({ effects: prefs.reconfigure(preferences(wb, b.path, settings, b.library)) })

@@ -1,4 +1,5 @@
-import { MavenPanel } from './components/MavenPanel'
+import { goActions } from './workspace/goActions'
+import { ToolWindows } from './components/MavenPanel'
 import { tr, locale, setLocale, resolveLocale } from './i18n'
 import {
   lazy,
@@ -97,7 +98,15 @@ async function startWorkbench() {
 const wb = await startWorkbench()
 wb.trackCaret = initialSettings.trackCaret
 type Popup = 'entry' | 'project' | 'gutter' | 'new' | 'code' | 'tab'
-type Dialog = 'font' | 'git' | 'settings' | 'finder' | 'bookmarkList' | { folder: boolean; path: string }
+type Dialog =
+  | 'goRun'
+  | 'go'
+  | 'font'
+  | 'git'
+  | 'settings'
+  | 'finder'
+  | 'bookmarkList'
+  | { folder: boolean; path: string }
 type Confirmation = { buffers: Buffer[]; proceed: () => void }
 const activities = [
   ['project', Folder, 'panel.project'],
@@ -109,6 +118,7 @@ const activities = [
 function Results() {
   const { results, issues, active: b, matches } = wb
   if (!results) return null
+  const other = wb.go?.problems.filter((p) => p.path !== b?.path) ?? []
   const title =
     results === 'issues'
       ? tr('panel.problems')
@@ -121,30 +131,46 @@ function Results() {
     <section className="results">
       <div className="results-heading">
         <strong>{title}</strong>
-        <span>{results === 'issues' ? issues.length : matches.length}</span>
+        <span>{results === 'issues' ? issues.length + other.length : matches.length}</span>
         <small>{results === 'issues' && b ? fileName(b.path) : wb.matchName}</small>
         <div className="spacer" />
         <Tool icon={X} label={tr('panel.close')} onClick={() => wb.showResults(null)} />
       </div>
       <div className="scroll">
-        {results === 'issues' && b ? (
-          issues.length ? (
-            issues.map((issue, i) => (
+        {results === 'issues' ? (
+          <>
+            {b &&
+              issues.map((issue, i) => (
+                <button
+                  key={i}
+                  className="issue"
+                  onClick={() => void wb.open(b.path, { ...issue, path: b.path })}
+                >
+                  <CircleX size={15} />
+                  <span className="truncate">{issue.message}</span>
+                  <small>{tr('status.line', { line: lineInfo(b.text, issue.from).number })}</small>
+                </button>
+              ))}
+            {other.map((problem, i) => (
               <button
-                key={i}
+                key={problem.path + i}
                 className="issue"
-                onClick={() => void wb.open(b.path, { ...issue, path: b.path })}
+                title={problem.path}
+                onClick={() => void wb.go?.goTo(problem).catch((e) => wb.alert(e))}
               >
                 <CircleX size={15} />
-                <span className="truncate">{issue.message}</span>
-                <small>{tr('status.line', { line: lineInfo(b.text, issue.from).number })}</small>
+                <span className="truncate">{problem.message}</span>
+                <small>
+                  {problem.path}:{problem.line}:{problem.column}
+                </small>
               </button>
-            ))
-          ) : (
-            <div className="side-note">
-              <CircleCheck size={15} /> {tr('problems.none')}
-            </div>
-          )
+            ))}
+            {!issues.length && !other.length && (
+              <div className="side-note">
+                <CircleCheck size={15} /> {tr('problems.none')}
+              </div>
+            )}
+          </>
         ) : (
           matches.map((hit, i) => <ResultRow wb={wb} key={i} hit={hit} />)
         )}
@@ -195,7 +221,8 @@ function Status({ settings, configure }: { settings: Settings; configure: () => 
         title={tr('problems.current')}
       >
         <CircleX size={14} />
-        {wb.issues.filter((i) => i.severity === 'error').length}
+        {wb.issues.filter((i) => i.severity === 'error').length +
+          (wb.go?.problems.filter((p) => p.path !== b?.path).length ?? 0)}
         <TriangleAlert size={14} />
         {wb.issues.filter((i) => i.severity === 'warning').length}
       </button>
@@ -215,7 +242,13 @@ function Status({ settings, configure }: { settings: Settings; configure: () => 
         <span title={tr('status.limitedHint')}>{tr('status.limited')}</span>
       ) : null}
       {!!wb.maven?.poms.length && !wb.maven.trusted && !wb.maven.open && (
-        <button className="maven-notice" onClick={() => wb.maven?.setOpen(true)}>
+        <button
+          className="maven-notice"
+          onClick={() => {
+            wb.go?.setOpen(false)
+            wb.maven?.setOpen(true)
+          }}
+        >
           {tr('maven.detected')}
         </button>
       )}
@@ -678,6 +711,19 @@ export default function App() {
       shortcut('copyAbsolute'),
     )
   }
+  function goMenu(path: string, origin: 'entry' | 'code') {
+    const actions = goActions(wb, path, origin)
+    return actions.length ? (
+      <>
+        <hr />
+        {actions.map(({ label, run, icon: Icon, disabled }) => (
+          <div key={label} style={{ display: 'contents' }}>
+            {menuItem(<Icon />, label, run, undefined, disabled)}
+          </div>
+        ))}
+      </>
+    ) : null
+  }
   function pathActions(path: string, library = false) {
     const root = wb.project.root
     return (
@@ -947,7 +993,7 @@ export default function App() {
           />
           <Results />
         </main>
-        <MavenPanel wb={wb} />
+        <ToolWindows wb={wb} settings={(run) => setDialog(run ? 'goRun' : 'go')} />
       </div>
       {pending && (
         <div className="key-pending" role="status">
@@ -965,7 +1011,7 @@ export default function App() {
         >
           <div
             className={['gutter', 'code', 'tab'].includes(popup.name) ? 'menu gutter-menu' : 'menu'}
-            style={{ top: popup.y, left: popup.x }}
+            style={{ top: popup.y, left: popup.x, maxHeight: 'calc(100vh - 12px)', overflowY: 'auto' }}
             ref={(el) => {
               if (!el) return
               el.style.left =
@@ -998,6 +1044,13 @@ export default function App() {
                   () => run('definition', popup.pos),
                   shortcut('definition'),
                 )}
+                {wb.go?.trusted &&
+                  b?.path.endsWith('.go') &&
+                  menuItem(
+                    <ArrowRightLeft />,
+                    tr('go.implementation'),
+                    () => void wb.navigate(popup.pos ?? 0, false, true),
+                  )}
                 {menuItem(
                   <ArrowRightLeft />,
                   tr('nav.goRelated'),
@@ -1071,6 +1124,7 @@ export default function App() {
                 )}
               </>
             )}
+            {popup.name === 'code' && b && goMenu(b.path, 'code')}
             {popup.name === 'project' && (
               <>
                 {menuItem(
@@ -1093,6 +1147,7 @@ export default function App() {
                   </>
                 )}
                 {popup.name === 'entry' && pathActions(popup.path)}
+                {popup.name === 'entry' && goMenu(popup.path, 'entry')}
               </>
             )}
             {popup.name === 'gutter' && popup.pos !== undefined && wb.editor && (
@@ -1155,9 +1210,10 @@ export default function App() {
           />
         </Suspense>
       )}
-      {(dialog === 'settings' || dialog === 'font') && (
+      {(dialog === 'settings' || dialog === 'font' || dialog === 'go' || dialog === 'goRun') && (
         <Preferences
-          initialPage={dialog === 'font' ? 'font' : 'general'}
+          wb={wb}
+          initialPage={dialog === 'settings' ? 'general' : dialog}
           settings={settings}
           change={change}
           close={dismiss}

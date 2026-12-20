@@ -13,6 +13,14 @@ Feather 内置的多语言天气应用示例。桌面版将示例保存在应用
 
 桌面版会自动识别 [maven-lombok](maven-lombok/MAVEN.md)。展开右侧 **Maven**，核对目录并信任导入。打开 `LombokDemo.java`，按住 ⌘ 或 Ctrl 点击 `builder()`、`getCelsius()` 和 `isRaining()`。点击「运行示例测试」即可执行 3 个 JUnit 测试。
 
+## Go 温度换算
+
+桌面版打开右侧 **Go**，确认目录后导入 `go-weather/go.mod`。在 [main.go](go-weather/main.go) 中点击 `main` 旁的运行按钮。默认将 20 °C 换算为 68 °F 和 293.15 K，在运行配置的程序参数里输入 `-c 25` 可以更换温度。
+
+- 按住 ⌘ 或 Ctrl 点击 `report.Name`，查看嵌入字段的声明。
+- 在 [temperature.go](go-weather/temperature.go) 中右键点击 `Scale`，选择「转到实现」查看两种温标。
+- 在右侧 Go 命令输入框中执行 `test ./...`，运行 [冰点换算测试](go-weather/temperature_test.go)。示例只使用 Go 标准库。
+
 ## 一年的天气
 
 打开 [WeatherYear.java](tools/WeatherYear.java)，滚动到文件中间。编辑器顶部会依次显示外层类、季度和月份。点击吸顶行可以回到对应声明。

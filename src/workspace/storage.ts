@@ -4,7 +4,7 @@ import { fileName, parent } from '../language/model'
 
 export const desktop = isTauri()
 export const mac = /mac/i.test(navigator.platform)
-export type Entry = { path: string; folder: boolean; size: number }
+export type Entry = { path: string; folder: boolean; size: number; readOnly?: boolean }
 type Listing = { entries: Entry[]; truncated?: boolean; branch?: string }
 type NativeProject = Listing & {
   name: string

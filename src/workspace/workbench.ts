@@ -8,6 +8,7 @@ import {
   remapBookmarks,
   orderMarks,
 } from './bookmarks'
+import { GoSession, type Target } from './go'
 import { MavenSession, isPom } from './maven'
 import { GitSession } from './git'
 import { pluginFor } from '../language/plugins'
@@ -29,6 +30,7 @@ export type Buffer = {
   saved: string
   saveError?: string
   composing?: boolean
+  beforeFormat?: string
   reload?: number
   library?: boolean
   context?: string
@@ -91,6 +93,21 @@ export class Workbench {
     this.listeners.forEach((cb) => cb())
   }
   git!: GitSession
+  go?: GoSession
+  private startGo() {
+    this.go?.dispose()
+    this.go =
+      this.project.nativeId !== undefined && !this.project.single && this.pluginEnabled('main.go')
+        ? new GoSession(this)
+        : undefined
+  }
+  isReadOnly(path: string) {
+    return (
+      path.startsWith('go:/') ||
+      !!this.project.entries.find((e) => e.path === path)?.readOnly ||
+      (path.endsWith('.go') && path.split('/').includes('vendor') && !!this.go?.detected)
+    )
+  }
   maven?: MavenSession
   libraryRevision = 0
   associated?: Location
@@ -184,7 +201,12 @@ export class Workbench {
   }
   setPlugins(disabled: string[]) {
     const java = this.pluginEnabled('Main.java')
+    const go = this.pluginEnabled('main.go')
     this.disabledPlugins = disabled
+    if (go !== this.pluginEnabled('main.go')) {
+      this.startGo()
+      this.invalidateLibraries('go')
+    }
     if (java !== this.pluginEnabled('Main.java')) this.startMaven()
     this.dismissCandidates()
     this.symbols = []
@@ -218,6 +240,7 @@ export class Workbench {
     this.project = project
     this.associated = undefined
     this.startMaven()
+    this.startGo()
     this.git = new GitSession(
       project,
       () => {
@@ -308,7 +331,7 @@ export class Workbench {
     this.inspect(0)
     this.notify()
   }
-  async refresh(reloadClean = false, fromMaven = false) {
+  async refresh(reloadClean = false, source?: 'maven' | 'go' | 'generated') {
     const project = this.project
     try {
       const listing = await project.list()
@@ -332,9 +355,24 @@ export class Workbench {
             this.replaceBuffer(b.path, raw)
         }
       }
-      this.dismissCandidates()
+      // A dependency refresh should not tear down other languages' workers.
+      // Generation can replace existing sources without changing their size.
+      const unchanged =
+        source === 'go' &&
+        project.entries.length === listing.entries.length &&
+        project.entries.every(
+          (entry, i) => entry.path === listing.entries[i].path && entry.size === listing.entries[i].size,
+        )
       Object.assign(project, listing)
-      if (!fromMaven && (this.maven?.poms.length || listing.entries.some((e) => isPom(e.path))))
+      if (unchanged) {
+        this.inspect(0)
+        this.notify()
+        return
+      }
+      this.dismissCandidates()
+      this.analysis++
+      if (!source) this.go?.invalidate()
+      if (!source && (this.maven?.poms.length || listing.entries.some((e) => isPom(e.path))))
         this.maven?.invalidate()
       this.generation++
       this.client?.dispose()
@@ -360,6 +398,7 @@ export class Workbench {
     else await this.project.write(path, '')
     this.project.entries = [...this.project.entries, { path, folder, size: 0 }]
     this.maven?.saved(path)
+    this.go?.saved(path)
     this.reveal(path)
     if (!folder) {
       this.git.saved(path, '')
@@ -375,7 +414,7 @@ export class Workbench {
   private async read(path: string): Promise<Buffer> {
     const original = await this.project.read(path)
     const text = normalized(original)
-    return { path, original, text, saved: text }
+    return { path, original, text, saved: text, beforeFormat: this.go?.takeOriginal(path, original) }
   }
   location(): Place | undefined {
     const { active: b, view, id, positions } = this.current
@@ -462,6 +501,16 @@ export class Workbench {
     const seq = ++this.navigating
     try {
       let buffer = this.tabs.find((t) => t.path === path) ?? this.libraries.get(path)
+      if (!buffer && path.startsWith('go:/') && this.go) {
+        const hit = target as Target | undefined
+        const context = hit?.context ?? this.active?.context ?? this.active?.path ?? ''
+        const text =
+          hit?.text ?? (await this.go.query({ operation: 'open', path, context })).targets?.[0]?.text
+        if (seq !== this.navigating) return
+        if (text === undefined) throw Error(tr('go.stale'))
+        this.registerLibrary(path, text, context)
+        buffer = this.libraries.get(path)
+      }
       if (!buffer) buffer = await this.read(path)
       if (seq !== this.navigating) return
       const groups = this.panes
@@ -657,17 +706,17 @@ export class Workbench {
       }),
     )
   }
-  async save(buffer = this.active, silent = false): Promise<boolean> {
+  async save(buffer = this.active, silent = false, formatted = false): Promise<boolean> {
     if (!buffer || !this.tabs.includes(buffer)) return false
     if (buffer.library) return true
     this.cancelAutoSave(buffer)
     const pending = this.saving.get(buffer)
     if (pending) {
       if (!(await pending)) return false
-      return this.save(buffer, silent)
+      return this.save(buffer, silent, formatted)
     }
     if (!dirty(buffer)) return true
-    const task = this.writeSnapshot(buffer, silent).finally(() => {
+    const task = this.writeSnapshot(buffer, silent, formatted).finally(() => {
       this.saving.delete(buffer)
       this.notify()
     })
@@ -675,8 +724,48 @@ export class Workbench {
     this.notify()
     return task
   }
-  private async writeSnapshot(buffer: Buffer, silent: boolean): Promise<boolean> {
+  async applyFormat(buffer: Buffer, original: string, text: string) {
+    if (text === original) return
+    const { diff } = await import('@codemirror/merge')
+    if (
+      !this.tabs.includes(buffer) ||
+      buffer.text !== original ||
+      buffer.composing ||
+      this.isReadOnly(buffer.path)
+    )
+      throw Error(tr('format.stale'))
+    const changes = diff(original, text, { timeout: 50 }).map(({ fromA, toA, fromB, toB }) => ({
+      from: fromA,
+      to: toA,
+      insert: text.slice(fromB, toB),
+    }))
+    const spec = { changes, userEvent: 'input.format' }
+    const view = this.panes.find((p) => p.active === buffer && p.view)?.view
+    if (view) {
+      if (view.composing || view.state.doc.toString() !== original) throw Error(tr('format.stale'))
+      view.dispatch(spec)
+    } else {
+      let moved = false
+      for (const pane of this.panes) {
+        const saved = pane.positions.get(buffer)
+        if (!saved) continue
+        const tx = saved.state.update(spec)
+        saved.state = tx.state
+        if (!moved) this.moveBookmarks(buffer.path, tx.newDoc, tx.changes)
+        moved = true
+      }
+      this.changed(buffer, text)
+    }
+  }
+  private async writeSnapshot(buffer: Buffer, silent: boolean, formatted: boolean): Promise<boolean> {
     const project = this.project
+    if (this.go && !formatted && buffer.path.endsWith('.go')) {
+      await this.go.formatOnSave(buffer)
+      if (project !== this.project || !this.tabs.includes(buffer)) return false
+      this.cancelAutoSave(buffer)
+      if (!dirty(buffer)) return true
+    }
+    const previous = buffer.saved
     const { text, path } = buffer
     const raw = encode(buffer)
     try {
@@ -687,6 +776,7 @@ export class Workbench {
       if (this.project === project) {
         this.git.saved(path, raw)
         this.maven?.saved(path)
+        this.go?.saved(path, previous, text)
       }
       buffer.saveError = undefined
       if (!silent && this.project === project) {
@@ -712,7 +802,7 @@ export class Workbench {
     const paths = new Set(this.maven?.poms)
     const current = project.entries.filter((e) => !e.folder && isPom(e.path))
     if (current.length !== paths.size || current.some((e) => !paths.has(e.path))) {
-      await this.refresh(true, true)
+      await this.refresh(true, 'maven')
       return
     }
     for (const b of this.tabs) {
@@ -734,6 +824,7 @@ export class Workbench {
         for (const g of this.panes) if (g.tabs.includes(b)) this.closeTabs(g, [b])
       } else {
         b.original = raw
+        b.beforeFormat = undefined
         b.saved = b.text = normalized(raw)
         b.reload = (b.reload ?? 0) + 1
         b.saveError = undefined
@@ -772,20 +863,24 @@ export class Workbench {
     this.invalidateLibraries()
     if (this.maven?.poms.length) this.maven.invalidate()
   }
-  private invalidateLibraries() {
-    this.libraryRevision++
+  invalidateLibraries(kind: 'java' | 'go' = 'java') {
+    const matches = (path: string) => path.startsWith('go:/') === (kind === 'go')
+    if (kind === 'java') this.libraryRevision++
     this.associated = undefined
     this.javaError = ''
     this.dismissCandidates()
     for (const group of this.panes) {
-      const libraries = group.tabs.filter((t) => t.library)
+      const libraries = group.tabs.filter((t) => t.library && matches(t.path))
       if (libraries.length) this.closeTabs(group, libraries)
     }
-    for (const path of this.libraries.keys()) this.history.forget(path)
-    this.libraries.clear()
+    for (const path of this.libraries.keys())
+      if (matches(path)) {
+        this.history.forget(path)
+        this.libraries.delete(path)
+      }
     this.inspect(0)
   }
-  openLibrary({ path, text, from, to }: JavaSource, context: string) {
+  private registerLibrary(path: string, text: string, context: string) {
     if (!this.libraries.has(path)) {
       // Retain recently closed sources for Back/Forward, even across split panes.
       if (this.libraries.size >= 16) {
@@ -798,6 +893,9 @@ export class Workbench {
       }
       this.libraries.set(path, { path, text, saved: text, original: text, library: true, context })
     }
+  }
+  openLibrary({ path, text, from, to }: JavaSource, context: string) {
+    this.registerLibrary(path, text, context)
     return this.open(path, { path, from, to })
   }
   inspect(delay = 350) {
@@ -813,6 +911,15 @@ export class Workbench {
         if (seq !== this.analysis || b !== this.active) return
         if (this.maven && isPom(b.path) && !dirty(b))
           result.issues.push(...this.maven.issues(b.path, b.text))
+        if (
+          this.go?.trusted &&
+          (b.path.endsWith('.go') || this.go.problems.some((p) => p.path === b.path))
+        ) {
+          const issues = await this.go.issues(b)
+          if (seq !== this.analysis || b !== this.active) return
+          if (b.path.endsWith('.go') && this.go.sdk?.gopls) result.issues = issues
+          else result.issues.push(...issues)
+        }
         if (pluginFor(b.path)?.id === 'Java') {
           try {
             const native = await analyzeJava(this.project.nativeId, b.path, b.text)
@@ -887,10 +994,10 @@ export class Workbench {
       if (seq === this.lookup) this.alert(e)
     }
   }
-  async navigate(pos: number, explicitReferences = false) {
+  async navigate(pos: number, explicitReferences = false, implementation = false) {
     this.dismissCandidates()
     const b = this.active
-    if (!b || (b.library && explicitReferences)) return
+    if (!b || (b.library && explicitReferences && !b.path.startsWith('go:/'))) return
     this.associated = undefined
     if (!this.pluginEnabled(b.path)) {
       this.alert(tr('plugin.off', { name: pluginFor(b.path)!.id }))
@@ -907,7 +1014,26 @@ export class Workbench {
     try {
       let refs = explicitReferences
       let hits: Location[] = []
-      if (!refs) {
+      const go =
+        b.path.endsWith('.go') && this.go?.trusted && this.go.modules.length ? this.go : undefined
+      if (go) {
+        const context = b.context ?? b.path
+        const lookup = async (operation: 'definition' | 'references' | 'implementation') => {
+          const result = await go.query({ operation, path: b.path, context, pos, text: b.text })
+          return (result.targets ?? []).map((hit) => ({ ...hit, context }))
+        }
+        hits = await lookup(implementation ? 'implementation' : refs ? 'references' : 'definition')
+        if (stale()) return
+        if (
+          !implementation &&
+          !refs &&
+          hits.some((h) => h.path === b.path && h.from <= pos && pos <= h.to)
+        ) {
+          refs = true
+          hits = await lookup('references')
+          if (stale()) return
+        }
+      } else if (!refs) {
         if (!b.library) hits = await this.client.ask('definition', b.path, pos)
         if (stale()) return
         refs = hits.some((h) => h.path === b.path && h.from <= pos && pos <= h.to)
@@ -937,7 +1063,7 @@ export class Workbench {
           }
         }
       }
-      if (refs) {
+      if (refs && !go) {
         hits = await this.client.ask('references', b.path, pos)
         if (stale()) return
       }
@@ -949,7 +1075,13 @@ export class Workbench {
       })
       hits = hits.filter((h, i) => !i || h.path !== hits[i - 1].path || h.from !== hits[i - 1].from)
       if (!hits.length) {
-        this.alert(refs ? tr('nav.noReferences') : tr('nav.noDefinition'))
+        this.alert(
+          implementation
+            ? tr('go.noImplementation')
+            : refs
+              ? tr('nav.noReferences')
+              : tr('nav.noDefinition'),
+        )
         return
       }
       this.editor?.dispatch({
@@ -961,7 +1093,7 @@ export class Workbench {
         return void this.open(hits[0].path, hits[0])
       }
       this.candidates = {
-        kind: refs ? 'references' : 'definitions',
+        kind: implementation ? 'related' : refs ? 'references' : 'definitions',
         name: word ? b.text.slice(word.from, word.to) : '',
         anchor: word?.from ?? pos,
         hits,

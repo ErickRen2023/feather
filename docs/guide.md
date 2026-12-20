@@ -75,7 +75,7 @@ open -n /Applications/Feather.app --args "$PWD/examples/nimbus"
 
 ## 格式化代码
 
-在 Java 或 Go 文件中右键选择「格式化代码」，也可以按 ⌘⌥L。Java 使用 Prettier Java 插件，默认 4 空格缩进、100 列行宽。Go 使用随应用提供的 `go/format`，无需安装 Go。两者都在本地运行。
+在 Java 或 Go 文件中右键选择「格式化代码」，也可以按 ⌘⌥L。Java 使用 Prettier Java 插件，默认 4 空格缩进、100 列行宽。桌面版 Go 工程使用当前工具链的 gofmt。浏览器和单独打开的文件保留内置格式化。项目级保存选项、工具栏和导航见 [Go 工程](languages.md#go-工程)。
 
 格式化作用于整个文件，支持一次撤销。成功后沿用当前的自动保存设置。如果代码无法解析或你在等待期间又做了修改，编辑器会保留原文。
 

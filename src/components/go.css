@@ -1,0 +1,78 @@
+.go-settings {
+  overflow-wrap: anywhere;
+}
+.go-settings-bar {
+  position: sticky;
+  top: -22px;
+  padding: 15px 0 9px;
+  margin-top: -15px;
+  background: var(--pop);
+  z-index: 1;
+}
+.go-settings .prefs-link:disabled {
+  opacity: 0.55;
+}
+.go-settings p[role='alert'] {
+  color: var(--red);
+}
+.go-settings .setting-row > :is(input, select, textarea, .prefs-row, .go-effective) {
+  width: 59%;
+  min-width: 0;
+}
+.go-settings .setting-row .prefs-row :is(input, select) {
+  flex: 1;
+  min-width: 0;
+}
+.go-settings .setting-row select {
+  text-overflow: ellipsis;
+}
+.go-settings .setting-row > span {
+  max-width: 72%;
+  font-size: 12px;
+  color: var(--muted);
+}
+.go-settings .go-effective {
+  flex-shrink: 0;
+  user-select: text;
+}
+.go-settings textarea {
+  border-radius: 5px;
+  background: var(--bar);
+  border: 1px solid var(--border);
+  padding: 6px 9px;
+  font: 12px/1.5 var(--mono);
+  color: var(--title);
+  resize: vertical;
+}
+.go-settings textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.go-settings textarea::placeholder {
+  color: var(--muted);
+}
+.go-problems {
+  max-height: 18%;
+  padding: 4px 8px;
+  border-top: 1px solid var(--border);
+}
+.go .go-install,
+.go .go-problems .tree-row {
+  padding-left: 8px;
+  font-size: 12px;
+}
+.go .go-install {
+  color: var(--accent);
+}
+@media (max-width: 610px) {
+  .go-settings .setting-row:has(> :is(input, select, textarea, .prefs-row, .go-effective)) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .go-settings .setting-row > :is(input, select, textarea, .prefs-row, .go-effective) {
+    width: 100%;
+  }
+  .go-settings-bar {
+    flex-wrap: wrap;
+  }
+}

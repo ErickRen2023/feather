@@ -24,7 +24,7 @@ import {
 import { Editor } from '../editor/Editor'
 import type { Settings } from '../editor/settings'
 import { enabledPlugin } from '../language/plugins'
-import { fileName, parent } from '../language/model'
+import { sourceLabel, fileName, parent } from '../language/model'
 import { dirty, type Buffer, type Workbench } from '../workspace/workbench'
 import type { Edge, Layout, Pane } from '../workspace/layout'
 import { FileIcon } from './Icons'
@@ -185,14 +185,14 @@ function EditorGroup({
                 }
               }}
             >
-              <button role="tab" aria-selected={t === b} title={t.path}>
+              <button role="tab" aria-selected={t === b} title={sourceLabel(t.path)}>
                 <FileIcon path={t.path} />
                 {fileName(t.path)}
               </button>
               <button
                 className="close-tab"
                 title={tr('action.close') + ' ' + fileName(t.path)}
-                aria-label={tr('action.close') + ' ' + t.path}
+                aria-label={tr('action.close') + ' ' + sourceLabel(t.path)}
                 onClick={() => close(g, [t])}
               >
                 <X size={14} />
@@ -207,8 +207,9 @@ function EditorGroup({
           <div className="breadcrumb">
             <div className="crumbs">
               {b.library ? (
-                <span title={b.path}>
-                  <LockKeyhole size={13} /> {parent(b.path).replace(/\/[a-f0-9-]{36}\//, '/')}{' '}
+                <span title={sourceLabel(b.path)}>
+                  <LockKeyhole size={13} />{' '}
+                  {parent(sourceLabel(b.path)).replace(/\/[a-f0-9-]{36}\//, '/')}{' '}
                   <ChevronRight size={13} />
                 </span>
               ) : (
@@ -301,6 +302,7 @@ function EditorGroup({
                 group={g}
                 buffer={b}
                 settings={markdown && mdMode === 'split' ? { ...settings, wrap: true } : settings}
+                goRevision={wb.go?.revision}
                 marks={wb.bookmarks}
                 onMenu={(name, x, y, pos) => {
                   wb.selectPane(g)
