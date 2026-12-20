@@ -8,17 +8,20 @@ import { api, dep, fixture, lombok, pom, privateRepository, put } from './mavenF
 
 test.beforeAll(buildBridge)
 
-test('an ordinary folder gains and loses its first POM without a manual refresh or trust', async ({
+test('a TypeScript project gains and loses its first POM without a manual refresh or trust', async ({
   page,
 }) => {
   const f = fixture()
   try {
-    put(join(f.folder, 'Main.java'), 'class Main {}')
+    put(join(f.folder, 'src/main.ts'), 'export const ready = true')
+    put(join(f.folder, 'node_modules/vendor/pom.xml'), pom('ignored'))
     await connectDesktop(page, f.folder, false, f.config)
     await page.goto('/')
-    await expect(page.getByRole('tab', { name: /Main.java/ })).toBeVisible()
+    const current = page.getByRole('tab', { selected: true })
+    await expect(current).toContainText('main.ts')
     const maven = page.getByRole('button', { name: 'Maven', exact: true })
-    await expect(maven).toHaveCount(0)
+    const controls = page.locator('.maven-rail, aside.maven, .maven-notice')
+    await expect(controls).toHaveCount(0)
     const file = join(f.folder, 'pom.xml')
     put(file, pom('new'))
     await expect(maven).toBeVisible({ timeout: 12000 })
@@ -26,6 +29,7 @@ test('an ordinary folder gains and loses its first POM without a manual refresh 
     await page.getByRole('button', { name: '已检测到 Maven 工程' }).click()
     const panel = page.locator('aside.maven')
     await expect(panel.getByRole('button', { name: '信任并导入 Maven 工程' })).toBeVisible()
+    await expect(current).toContainText('main.ts')
     put(
       join(f.folder, '.mvn/wrapper/maven-wrapper.properties'),
       'distributionUrl=https://invalid.invalid/unused.zip',
@@ -34,7 +38,8 @@ test('an ordinary folder gains and loses its first POM without a manual refresh 
     expect(existsSync(join(f.config, 'tools'))).toBe(false)
     expect(existsSync(join(f.folder, 'target'))).toBe(false)
     rmSync(file)
-    await expect(maven).toHaveCount(0)
+    await expect(controls).toHaveCount(0)
+    await expect(current).toContainText('main.ts')
     await expect(page.getByRole('treeitem', { name: 'pom.xml' })).toHaveCount(0)
   } finally {
     await page.close()
@@ -59,6 +64,9 @@ test('the desktop sample exposes Maven detection, example files and the automati
       await expect(page.getByRole('tab', { selected: true })).toContainText(name)
     }
     await expect(page.locator('.cm-content')).toContainText('WeatherReading.builder()')
+    await page.getByRole('tab', { name: /main\.ts/ }).click()
+    await expect(page.getByRole('tab', { selected: true })).toContainText('main.ts')
+    await expect(panel).toContainText('maven-lombok/pom.xml')
     await page.getByRole('button', { name: '编辑器设置' }).click()
     await page.getByRole('button', { name: 'Java 语言设置' }).click()
     const auto = page.locator('.maven-settings .maven-detected')

@@ -35,6 +35,8 @@
 
 ## Maven 工程
 
+Feather 按整个项目判断是否显示 Maven。项目根目录或子目录中有 `pom.xml` 时，切换到 TypeScript 等文件会保留 Maven 入口，切换标签不会触发构建。打开没有 `pom.xml` 的项目或删除最后一个 `pom.xml` 后，Maven 侧栏和底部提示会自动隐藏。
+
 桌面版的 Nimbus 示例自带 [maven-lombok 工程](../examples/nimbus/maven-lombok/MAVEN.md)。从右侧 **Maven** 导入后，在「Lombok 示例」中打开 `LombokDemo.java`，按住 ⌘ 或 Ctrl 点击 `getCelsius()` 可跳到 `@Getter`。点击「运行示例测试」可运行 3 个 JUnit 测试并[查看构建结果](maven-lombok.png)。
 
 1. 在桌面端打开目录或向已打开的目录添加第一个 `pom.xml`。识别到工程后，右侧出现 **Maven**，点击可查看 POM 路径和 Maven 检测结果。选择「信任并导入 Maven 工程」，在系统对话框核对目录。Wrapper、扩展和 Lombok 都可以执行项目提供的代码，只信任自己认可的目录。下次打开同一可信目录时会自动导入。工具窗口上方可以撤销信任。

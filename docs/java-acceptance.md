@@ -23,7 +23,7 @@
 | M04 | 自动拉取依赖 | 正确解析多模块、父 POM、BOM 和传递依赖 | PASS | 空 `target` 下解析 parent、core、app，跨模块定位到 Core.java。移除直接声明后仍能通过 Tools 找到传递依赖 Text 2。测试专用依赖只在测试源目录可见。 |
 | M06 | 自动同步 | 修改 POM 后依赖及源码关联自动更新 | PASS | 外部修改 POM 后，依赖数和独立工程的增删自动反映到工具窗口。验证设置变更检测、移除直接依赖后重新关联源码、在编辑器保存后重算诊断。 |
 | M07 | XML 错误标记 | 不存在的依赖在 XML 中标红，修复后自动消失 | PASS | 两种浏览器均验证缺失依赖的标红文本、悬停提示和保存修复后清除。原生测试核对 parent、BOM、插件位置，错误期间其余依赖仍可阅读。 |
-| M08 | Maven 侧栏 | Maven 项目自动出现，非 Maven 项目自动隐藏 | PASS | 两种浏览器均验证普通 Java 目录无入口，在外部添加第一个 POM 后自动出现，删除最后一个后隐藏。信任前可识别 Wrapper 和浏览示例文件，信任后重新打开会自动导入。 |
+| M08 | Maven 侧栏 | Maven 项目自动出现，非 Maven 项目自动隐藏 | PASS | 两种浏览器均验证 Nimbus 切换到 TypeScript 标签时保留侧栏，同一窗口打开纯 TypeScript 项目后隐藏。普通 Java 目录无入口。添加首个 POM 后自动出现，删除最后一个后隐藏。忽略 `node_modules` 中的 POM。 |
 | M09 | Maven 工程树 | 展示真实模块、插件、依赖及 Profile | PASS | 核对实际子模块树、依赖版本、插件目标和激活的 Profile。界面展开 `desktop`、编译插件及生命周期。 |
 | M10 | Maven Lifecycle | 各生命周期阶段可真实执行及查看日志 | PASS | 在隔离文件仓库实际执行十个要求的阶段，核对主类、测试类、JAR、POM 和站点文件。验证双击、右键及仅运行 core 模块。 |
 | M11 | Maven Plugins | 能发现并执行工程实际存在的插件 Goals | PASS | 从实际插件描述符发现 `compile` 和 `help`，双击运行编译插件的 `help`，输出包含 `compiler:compile`。 |
