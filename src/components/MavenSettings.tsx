@@ -1,18 +1,48 @@
 import { useState, useEffect } from 'react'
 import { tr } from '../i18n'
 import type { Jdk } from '../language/java'
-import { mavenSettings, type Config } from '../workspace/maven'
+import {
+  detectMaven,
+  mavenLabel,
+  mavenSettings,
+  type Config,
+  type Installation,
+} from '../workspace/maven'
 
 export function MavenSettings({ entries, changed }: { entries: Jdk[]; changed: () => void }) {
   const [config, set] = useState<Config>()
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
+  const [detected, setDetected] = useState<Installation>()
+  const [scanning, setScanning] = useState(false)
+  async function scan() {
+    setScanning(true)
+    try {
+      setDetected(await detectMaven())
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setScanning(false)
+    }
+  }
   useEffect(() => {
     mavenSettings().then(set, (e) => setError(String(e)))
+    void scan()
   }, [])
   return (
     <section className="maven-settings">
-      <h3>Maven</h3>
+      <div className="maven-scan">
+        <h3>Maven</h3>
+        <button className="prefs-link" disabled={scanning} onClick={() => void scan()}>
+          {tr('maven.scan')}
+        </button>
+      </div>
+      {detected && (
+        <div className="maven-detected" role="status">
+          <strong>{mavenLabel(detected)}</strong>
+          {detected.path && <small>{detected.path}</small>}
+        </div>
+      )}
       {error && <p role="alert">{error}</p>}
       {config && (
         <form
@@ -35,6 +65,7 @@ export function MavenSettings({ entries, changed }: { entries: Jdk[]; changed: (
               {tr(`maven.${key}`)}
               <input
                 value={config[key]}
+                placeholder={key === 'home' ? tr('maven.automatic') : undefined}
                 spellCheck={false}
                 autoComplete="off"
                 onChange={(e) => set({ ...config, [key]: e.target.value })}

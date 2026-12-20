@@ -35,8 +35,10 @@
 
 ## Maven 工程
 
-1. 在桌面端打开项目目录。识别到 `pom.xml` 后，右侧出现 **m**。点击后选择「信任并导入 Maven 工程」，在系统对话框核对目录。Wrapper、扩展和 Lombok 都可以执行项目提供的代码，只信任自己认可的目录。下次打开同一可信目录时会自动导入。工具窗口上方可以撤销信任。
-2. 导入优先用项目的 Wrapper。没有 Wrapper 时，依次查找「Java 语言设置 → Maven」指定的 Maven 主目录、本机安装和 Feather 私有缓存。找不到时自动下载并校验 Apache Maven 3.9.9。工具下载需要系统 `curl` 和 `tar`，Linux 的 ZIP 包还需要 `unzip`。
+桌面版的 Nimbus 示例自带 [maven-lombok 工程](../examples/nimbus/maven-lombok/MAVEN.md)。从右侧 **Maven** 导入后，在「Lombok 示例」中打开 `LombokDemo.java`，按住 ⌘ 或 Ctrl 点击 `getCelsius()` 可跳到 `@Getter`。点击「运行示例测试」可运行 3 个 JUnit 测试并[查看构建结果](maven-lombok.png)。
+
+1. 在桌面端打开目录或向已打开的目录添加第一个 `pom.xml`。识别到工程后，右侧出现 **Maven**，点击可查看 POM 路径和 Maven 检测结果。选择「信任并导入 Maven 工程」，在系统对话框核对目录。Wrapper、扩展和 Lombok 都可以执行项目提供的代码，只信任自己认可的目录。下次打开同一可信目录时会自动导入。工具窗口上方可以撤销信任。
+2. 在「编辑器设置 → Java 语言设置 → Maven」查看本机 Maven 版本和路径，点击「自动检测 Maven」可重新扫描。导入优先用项目的 Wrapper。没有 Wrapper 时，依次查找指定的 Maven 主目录、本机安装和 Feather 私有缓存。macOS 也会查找 IntelliJ IDEA 自带的 Maven。找不到时自动下载并校验 Apache Maven 3.9.9。工具下载需要系统 `curl` 和 `tar`，Linux 的 ZIP 包还需要 `unzip`。
 3. Maven 使用自己的全局配置、用户配置、`.mvn/maven.config`、镜像、认证和代理。可以在设置里指定 Maven 主目录、用户 `settings.xml`、本地仓库、Profile 和独立的运行 JDK。路径请用绝对路径。Profile 用逗号分隔，可用 `!profile` 停用。设置保存在 Feather 中，不改全局环境。凭据放入 Maven 的 `servers`，避免写入目标输入框。
 4. 展开工程查看生命周期、实际插件和目标、依赖的版本与作用域、子模块和生效配置。点击文件图标进入 POM。保存 POM 后会合并短时间内的修改，定期检查外部改动。解析错误在 XML 上标出，可悬停查看。工具栏提供「重新加载 Maven 工程」和「下载依赖源码」。
 5. 双击阶段或插件目标，也可右键执行。通过列表选择整个工程或模块后，使用快捷操作或输入 `clean install -DskipTests` 等组合命令。Build 执行 `package`。下方显示最近 2,000 行输出，顶部方块可停止运行。导入不执行构建。请仅在确实打算发布时显式运行 `deploy` 或 `site-deploy`。

@@ -30,6 +30,7 @@ pub struct Config {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Request {
     Probe,
+    Detect,
     Trust,
     Revoke,
     Sync,
@@ -107,6 +108,9 @@ fn config_file(dir: &Path) -> PathBuf {
 }
 
 pub fn preferences(dir: &Path, request: Request) -> Result<Value, String> {
+    if matches!(request, Request::Detect) {
+        return Ok(runtime::detect(dir, &Config::default()));
+    }
     let path = config_file(dir);
     if let Request::Configure { config } = request {
         for p in [&config.home, &config.settings, &config.repository] {
@@ -312,9 +316,19 @@ impl Service {
         match request {
             Request::Probe => {
                 let poms = root.poms()?;
-                return Ok(
-                    json!({"trusted":trusted.is_file(),"poms":poms,"stamp":fingerprint(root,dir,&model,&poms)?}),
-                );
+                let wrappers: Vec<_> = poms
+                    .iter()
+                    .filter(|pom| base.join(pom).parent().is_some_and(runtime::has_wrapper))
+                    .collect();
+                let installation = if poms.is_empty() {
+                    None
+                } else {
+                    Some(runtime::detect(dir, &config(dir)?))
+                };
+                return Ok(json!({
+                    "trusted": trusted.is_file(), "poms": poms, "wrappers": wrappers,
+                    "installation": installation, "stamp": fingerprint(root,dir,&model,&poms)?
+                }));
             }
             Request::Trust => {
                 if confirm() {
@@ -343,7 +357,9 @@ impl Service {
                 }
                 return Ok(json!([]));
             }
-            Request::Settings | Request::Configure { .. } => return preferences(dir, request),
+            Request::Settings | Request::Detect | Request::Configure { .. } => {
+                return preferences(dir, request)
+            }
             _ => (),
         }
         if !trusted.is_file() {

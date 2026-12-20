@@ -16,7 +16,7 @@ import {
   Workflow,
 } from 'lucide-react'
 import { tr } from '../i18n'
-import { type Build, type MavenSession, type Module } from '../workspace/maven'
+import { mavenLabel, type Build, type MavenSession, type Module } from '../workspace/maven'
 import type { Workbench } from '../workspace/workbench'
 import { Branch } from './TreeBranch'
 import { Tool } from './Icons'
@@ -209,6 +209,46 @@ function Project({ wb, session, build, module: m, ancestors }: ProjectProps) {
   )
 }
 
+const demoPom = 'maven-lombok/pom.xml'
+const demoPaths = [
+  'maven-lombok/src/main/java/nimbus/LombokDemo.java',
+  'maven-lombok/src/main/java/nimbus/WeatherReading.java',
+  'maven-lombok/src/test/java/nimbus/WeatherReadingTest.java',
+]
+
+function Sample({ wb, session }: { wb: Workbench; session: MavenSession }) {
+  if (wb.project.mode !== 'example' || !session.poms.includes(demoPom)) return null
+  return (
+    <section className="maven-demo">
+      <strong>{tr('maven.demo')}</strong>
+      {demoPaths.map(
+        (path) =>
+          wb.project.entries.some((e) => e.path === path) && (
+            <button
+              key={path}
+              onClick={() => {
+                if (window.innerWidth <= 960) session.setOpen(false)
+                void wb.open(path)
+              }}
+            >
+              <FileCode2 size={14} /> {path.split('/').at(-1)}
+            </button>
+          ),
+      )}
+      <small>{tr('maven.demoHelp')}</small>
+      {session.trusted && session.modules.some((m) => m.pom === demoPom) && (
+        <button
+          className="demo-run"
+          disabled={session.busy}
+          onClick={() => void session.execute({ kind: 'run', pom: demoPom, goals: 'test' })}
+        >
+          <Play size={14} /> {tr('maven.demoTest')}
+        </button>
+      )}
+    </section>
+  )
+}
+
 function Panel({ wb, session: s }: { wb: Workbench; session: MavenSession }) {
   const [goals, setGoals] = useState('')
   const [selected, select] = useState('')
@@ -217,7 +257,9 @@ function Panel({ wb, session: s }: { wb: Workbench; session: MavenSession }) {
     new Set(s.projects.flatMap((p) => [p.root, ...p.modules.map((m) => m.pom)])),
   )
   const pom = choices.includes(selected) ? selected : choices[0]
-  const actions = ['clean', 'build', 'package', 'install', 'clean package', 'clean install']
+  const root = s.projects.find((p) => p.root === pom || p.modules.some((m) => m.pom === pom))
+  const wrapper = s.wrappers.includes(root?.root ?? s.poms[0])
+  const actions = ['clean', 'build', 'test', 'package', 'install', 'clean package', 'clean install']
   const run = (v: string) => void s.execute({ kind: 'run', pom, goals: v === 'build' ? 'package' : v })
   const profiles = [...new Set(s.modules.flatMap((m) => m.profiles))]
   useEffect(() => {
@@ -251,21 +293,32 @@ function Panel({ wb, session: s }: { wb: Workbench; session: MavenSession }) {
             />
           </>
         )}
-        <Tool
-          icon={Minus}
-          label={tr('panel.hide')}
-          onClick={() => {
-            s.open = false
-            wb.notify()
-          }}
-        />
+        <Tool icon={Minus} label={tr('panel.hide')} onClick={() => s.setOpen(false)} />
       </header>
+      {s.installation && (
+        <div
+          className="maven-detected"
+          title={root?.home ?? (wrapper ? undefined : s.installation.path)}
+        >
+          {wrapper ? tr('maven.detect.wrapper') : mavenLabel(s.installation)}
+        </div>
+      )}
       {!s.trusted ? (
-        <div className="side-note">
+        <div className="maven-welcome scroll">
+          <strong>{tr('maven.detected')}</strong>
+          <div className="maven-poms scroll">
+            {s.poms.map((path) => (
+              <button key={path} title={path} onClick={() => void wb.open(path)}>
+                <FileCode2 size={14} />
+                <span className="truncate">{path}</span>
+              </button>
+            ))}
+          </div>
           <p>{tr('maven.trustHint', { path: wb.project.name })}</p>
           <button className="trust-maven" onClick={() => void s.trust()}>
             {tr('maven.trust')}
           </button>
+          <Sample wb={wb} session={s} />
         </div>
       ) : (
         <>
@@ -326,6 +379,7 @@ function Panel({ wb, session: s }: { wb: Workbench; session: MavenSession }) {
             </form>
           )}
           <div className="tree scroll" role="tree" aria-label="Maven">
+            <Sample wb={wb} session={s} />
             {!!profiles.length && (
               <Branch title={tr('maven.profiles')} icon={<Layers size={15} />}>
                 {profiles.map((id) => (
@@ -386,15 +440,8 @@ export function MavenPanel({ wb }: { wb: Workbench }) {
     <>
       {s.open && <Panel wb={wb} session={s} key={wb.project.nativeId} />}
       <nav className="rail maven-rail">
-        <Tool
-          label="Maven"
-          active={s.open}
-          onClick={() => {
-            s.open = !s.open
-            wb.notify()
-          }}
-        >
-          <span className={'maven-icon ' + s.status}>m</span>
+        <Tool label="Maven" active={s.open} onClick={() => s.setOpen(!s.open)}>
+          <span className={'maven-icon ' + s.status}>Maven</span>
         </Tool>
       </nav>
     </>

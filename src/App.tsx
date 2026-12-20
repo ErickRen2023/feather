@@ -214,6 +214,11 @@ function Status({ settings, configure }: { settings: Settings; configure: () => 
       ) : wb.partial ? (
         <span title={tr('status.limitedHint')}>{tr('status.limited')}</span>
       ) : null}
+      {!!wb.maven?.poms.length && !wb.maven.trusted && !wb.maven.open && (
+        <button className="maven-notice" onClick={() => wb.maven?.setOpen(true)}>
+          {tr('maven.detected')}
+        </button>
+      )}
       {b && (
         <span className="save-status" title={b.saveError}>
           {b.library ? (

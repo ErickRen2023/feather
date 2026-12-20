@@ -105,10 +105,7 @@ export class Workbench {
     this.maven?.dispose()
     const project = this.project
     this.maven =
-      project.nativeId !== undefined &&
-      !project.single &&
-      project.mode !== 'example' &&
-      this.pluginEnabled('Main.java')
+      project.nativeId !== undefined && !project.single && this.pluginEnabled('Main.java')
         ? new MavenSession(
             project,
             () => {
@@ -247,7 +244,9 @@ export class Workbench {
     this.symbols = []
     this.issues = []
     this.expanded = new Set(
-      project.mode === 'example' ? ['', 'src', 'src/services', 'src/utils', 'tools'] : ['', 'src'],
+      project.mode === 'example'
+        ? ['', 'maven-lombok', 'src', 'src/services', 'src/utils', 'tools']
+        : ['', 'src'],
     )
     this.client?.dispose()
     this.client = new LanguageClient()

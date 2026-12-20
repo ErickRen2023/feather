@@ -8,14 +8,71 @@ import { api, dep, fixture, lombok, pom, privateRepository, put } from './mavenF
 
 test.beforeAll(buildBridge)
 
-test('ordinary desktop folder has no Maven window', async ({ page }) => {
+test('an ordinary folder gains and loses its first POM without a manual refresh or trust', async ({
+  page,
+}) => {
   const f = fixture()
   try {
     put(join(f.folder, 'Main.java'), 'class Main {}')
     await connectDesktop(page, f.folder, false, f.config)
     await page.goto('/')
     await expect(page.getByRole('tab', { name: /Main.java/ })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Maven', exact: true })).toHaveCount(0)
+    const maven = page.getByRole('button', { name: 'Maven', exact: true })
+    await expect(maven).toHaveCount(0)
+    const file = join(f.folder, 'pom.xml')
+    put(file, pom('new'))
+    await expect(maven).toBeVisible({ timeout: 12000 })
+    await expect(page.getByRole('treeitem', { name: 'pom.xml' })).toBeVisible()
+    await page.getByRole('button', { name: '已检测到 Maven 工程' }).click()
+    const panel = page.locator('aside.maven')
+    await expect(panel.getByRole('button', { name: '信任并导入 Maven 工程' })).toBeVisible()
+    put(
+      join(f.folder, '.mvn/wrapper/maven-wrapper.properties'),
+      'distributionUrl=https://invalid.invalid/unused.zip',
+    )
+    await expect(panel).toContainText('检测到项目 Maven Wrapper')
+    expect(existsSync(join(f.config, 'tools'))).toBe(false)
+    expect(existsSync(join(f.folder, 'target'))).toBe(false)
+    rmSync(file)
+    await expect(maven).toHaveCount(0)
+    await expect(page.getByRole('treeitem', { name: 'pom.xml' })).toHaveCount(0)
+  } finally {
+    await page.close()
+    f.remove()
+  }
+})
+
+test('the desktop sample exposes Maven detection, example files and the automatic runtime in settings', async ({
+  page,
+}) => {
+  const f = fixture()
+  try {
+    const native = await connectDesktop(page, f.folder, true, f.config)
+    await page.goto('/')
+    const panel = page.locator('aside.maven')
+    await expect(panel).toContainText('已检测到 Maven 工程')
+    await expect(panel).toContainText('maven-lombok/pom.xml')
+    await expect(panel.locator('.maven-detected')).toContainText('Maven')
+    await expect(page.getByRole('treeitem', { name: 'pom.xml' })).toBeVisible()
+    for (const name of ['WeatherReadingTest.java', 'WeatherReading.java', 'LombokDemo.java']) {
+      await panel.getByRole('button', { name }).click()
+      await expect(page.getByRole('tab', { selected: true })).toContainText(name)
+    }
+    await expect(page.locator('.cm-content')).toContainText('WeatherReading.builder()')
+    await page.getByRole('button', { name: '编辑器设置' }).click()
+    await page.getByRole('button', { name: 'Java 语言设置' }).click()
+    const auto = page.locator('.maven-settings .maven-detected')
+    await expect(auto).toContainText('Maven')
+    await page.getByRole('button', { name: '自动检测 Maven' }).click()
+    const installation = await api(native).mv<import('../src/workspace/maven').Installation>('detect')
+    if (installation.path) await expect(auto).toContainText(installation.path)
+    if (installation.version) await expect(auto).toContainText(installation.version)
+    expect(existsSync(join(f.folder, 'maven-lombok/target'))).toBe(false)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Maven', exact: true }).click()
+    await page.reload()
+    await expect(page.getByRole('button', { name: 'Maven', exact: true })).toBeVisible()
+    await expect(panel).toHaveCount(0)
   } finally {
     await page.close()
     f.remove()
@@ -28,6 +85,42 @@ test.describe('real Maven', () => {
     'Set FEATHER_MAVEN_IT=1 to enable tool and dependency downloads',
   )
   test.beforeEach(() => test.setTimeout(480_000))
+
+  test('import the built-in Nimbus project, navigate real Lombok calls and run its JUnit tests', async ({
+    page,
+  }) => {
+    const f = fixture()
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    try {
+      await connectDesktop(page, f.folder, true, f.config)
+      await page.goto('/')
+      const panel = page.locator('aside.maven')
+      const button = (name: string) => panel.getByRole('button', { name, exact: true })
+      await button('信任并导入 Maven 工程').click()
+      await expect(panel.locator('.maven-status')).toHaveText('成功', { timeout: 210000 })
+      await expect(panel).toContainText('Nimbus · Maven + Lombok')
+      const code = page.locator('.cm-content')
+      await button('LombokDemo.java').click()
+      await code.getByText('getCelsius', { exact: true }).click({ modifiers: [mod] })
+      await expect(page.getByRole('tab', { selected: true })).toContainText('WeatherReading.java')
+      await expect(page.getByRole('button', { name: '定位到 celsius' })).toBeVisible()
+      await code
+        .getByText('Getter', { exact: true })
+        .last()
+        .click({ modifiers: [mod] })
+      await expect(page.getByRole('tab', { selected: true })).toContainText('Getter.java')
+      await expect(code).toHaveAttribute('contenteditable', 'false')
+      await button('运行示例测试').click()
+      await expect(panel.getByRole('log')).toContainText('BUILD SUCCESS', { timeout: 210000 })
+      await expect(panel.getByRole('log')).toContainText('Tests run: 3, Failures: 0, Errors: 0')
+      await page.reload()
+      await expect(panel.locator('.maven-status')).toHaveText('成功', { timeout: 45000 })
+      await expect(button('运行示例测试')).toBeEnabled()
+    } finally {
+      await page.close()
+      f.remove()
+    }
+  })
 
   test('authenticated mirror, reactor, BOM, profiles, partial failure and isolated classpaths', async ({
     browserName,

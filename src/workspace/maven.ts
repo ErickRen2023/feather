@@ -45,7 +45,18 @@ export type Build = {
   mirrors?: { id: string; of: string }[]
   proxies?: string[]
 }
-type Scan = { poms: string[]; stamp: string; trusted: boolean }
+export type Installation = {
+  source: 'local' | 'custom' | 'cached' | 'download' | 'invalid'
+  path?: string
+  version?: string | null
+}
+type Scan = {
+  poms: string[]
+  stamp: string
+  trusted: boolean
+  wrappers: string[]
+  installation: Installation | null
+}
 type Command = { kind: 'sync' | 'sources' } | { kind: 'run'; pom: string; goals: string }
 type Reply = {
   changed?: boolean
@@ -59,6 +70,12 @@ export function mavenSettings(config?: Config) {
     id: null,
     request: config ? { kind: 'configure', config } : { kind: 'settings' },
   })
+}
+export function detectMaven() {
+  return invoke<Installation>('maven_action', { id: null, request: { kind: 'detect' } })
+}
+export function mavenLabel(installation: Installation) {
+  return tr(`maven.detect.${installation.source}`, { version: installation.version ?? '' }).trim()
 }
 export const isPom = (path: string) => path === 'pom.xml' || path.endsWith('/pom.xml')
 
@@ -94,6 +111,8 @@ export function xmlIssues(text: string, problems: Problem[]): Issue[] {
 
 export class MavenSession {
   poms: string[] = []
+  wrappers: string[] = []
+  installation: Installation | null = null
   trusted = false
   projects: Build[] = []
   status: Reply['status'] | 'running' | 'idle' = 'idle'
@@ -112,7 +131,20 @@ export class MavenSession {
     private changed: () => void,
   ) {
     this.poms = project.entries.filter((e) => !e.folder && isPom(e.path)).map((e) => e.path)
+    if (project.mode === 'example' && this.poms.length && window.innerWidth >= 1100) {
+      this.open = localStorage.getItem('feather.example.mavenOpen') !== 'false'
+    }
+    window.addEventListener('focus', this.onFocus)
     if (this.poms.length) void this.check()
+    else this.schedule()
+  }
+  setOpen(open: boolean) {
+    this.open = open
+    if (this.project.mode === 'example') localStorage.setItem('feather.example.mavenOpen', String(open))
+    this.notify()
+  }
+  private onFocus = () => {
+    if (this.pending === undefined) void this.check()
   }
   get modules() {
     return this.projects.flatMap((b) => b.modules)
@@ -125,6 +157,7 @@ export class MavenSession {
   }
   dispose() {
     this.disposed = true
+    window.removeEventListener('focus', this.onFocus)
     window.clearTimeout(this.timer)
     window.clearTimeout(this.pending)
     if (this.busy) this.stop()
@@ -156,8 +189,18 @@ export class MavenSession {
     try {
       const scan = await this.invoke<Scan>({ kind: 'probe' })
       if (this.disposed) return
+      const pathsChanged = this.poms.join('\n') !== scan.poms.join('\n')
+      const update =
+        pathsChanged ||
+        this.trusted !== scan.trusted ||
+        this.wrappers.join('\n') !== scan.wrappers.join('\n') ||
+        JSON.stringify(this.installation) !== JSON.stringify(scan.installation)
       this.trusted = scan.trusted
       this.poms = scan.poms
+      this.wrappers = scan.wrappers
+      this.installation = scan.installation
+      // Discovery refreshes the tree even before the user allows Maven to run.
+      if (pathsChanged && !this.trusted) this.changed()
       if (!this.poms.length) {
         this.open = false
         if (this.projects.length && this.trusted) await this.execute({ kind: 'sync' })
@@ -167,7 +210,7 @@ export class MavenSession {
         this.stamp = scan.stamp
         await this.execute({ kind: 'sync' })
       }
-      this.notify()
+      if (update) this.notify()
     } catch (e) {
       this.fail(e)
     } finally {
@@ -180,8 +223,15 @@ export class MavenSession {
     if (this.dirty) {
       this.dirty = false
       this.invalidate()
-    } else if (this.trusted && this.pending === undefined) {
-      this.timer = window.setTimeout(() => void this.check(), 3000)
+    } else if (this.pending === undefined) {
+      // Also notice the first externally created POM and removal before trust.
+      this.timer = window.setTimeout(
+        () => {
+          if (document.hidden) this.schedule()
+          else void this.check()
+        },
+        this.poms.length ? 3000 : 5000,
+      )
     }
   }
   async trust() {
@@ -239,6 +289,8 @@ export class MavenSession {
         if (this.poms.join('\n') !== scan.poms.join('\n')) this.dirty = true
         this.stamp = scan.stamp
         this.poms = scan.poms
+        this.wrappers = scan.wrappers
+        this.installation = scan.installation
       }
     } catch (e) {
       this.fail(e)

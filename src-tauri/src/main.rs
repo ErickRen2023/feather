@@ -243,7 +243,7 @@ async fn maven_action(
     tauri::async_runtime::spawn_blocking(move || {
         if matches!(
             request,
-            maven::Request::Settings | maven::Request::Configure { .. }
+            maven::Request::Settings | maven::Request::Detect | maven::Request::Configure { .. }
         ) {
             return maven::preferences(&config, request);
         }

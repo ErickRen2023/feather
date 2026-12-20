@@ -72,11 +72,16 @@ fn fetch(url: &str, sha: Option<&str>, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub fn distribution_path(dir: &Path, url: &str, sha: Option<&str>) -> PathBuf {
+    dir.join(hash(
+        format!("{url}|{}", sha.unwrap_or_default()).as_bytes(),
+    ))
+}
+
 pub fn distribution(dir: &Path, url: &str, sha: Option<&str>) -> Result<PathBuf, String> {
     static INSTALL: Mutex<()> = Mutex::new(());
     let _guard = INSTALL.lock().unwrap();
-    let key = hash(format!("{url}|{}", sha.unwrap_or_default()).as_bytes());
-    let dest = dir.join(key);
+    let dest = distribution_path(dir, url, sha);
     if dest.is_dir() {
         return Ok(dest);
     }

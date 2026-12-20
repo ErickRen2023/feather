@@ -48,9 +48,18 @@
   left: auto;
   right: -3px;
 }
+.rail.maven-rail .tool {
+  height: auto;
+  min-height: 66px;
+  padding: 9px 0;
+}
 .maven-icon {
-  font: italic 800 22px var(--ui);
-  line-height: 1;
+  writing-mode: vertical-rl;
+  font: 600 13px/1 var(--ui);
+  letter-spacing: 0.5px;
+}
+.status .maven-notice {
+  color: var(--accent);
 }
 .maven-icon.running,
 .maven-status.running {
@@ -85,19 +94,85 @@
   font-size: 12px;
   text-overflow: ellipsis;
 }
-.maven-settings input {
-  width: 55%;
-  height: 30px;
+.dialog .maven-settings form {
+  padding: 0;
 }
-.maven-settings h3 {
+.maven-settings .setting-row input,
+.maven-settings .setting-row select {
+  width: 60%;
+  margin-top: 0;
+}
+@media (max-width: 610px) {
+  .maven-settings .setting-row input,
+  .maven-settings .setting-row select {
+    width: 100%;
+  }
+}
+.maven-scan {
   margin-top: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
-.maven-settings p,
-.maven .side-note {
+.maven-settings .maven-scan h3 {
+  margin: 0;
+}
+.maven-detected,
+.maven-welcome,
+.maven-demo,
+.maven-settings p {
   color: var(--muted);
+  font-size: 12px;
   line-height: 1.6;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.maven-detected {
+  padding: 0 14px 10px;
+}
+.maven-settings .maven-detected {
+  padding: 8px 0 0;
+}
+.maven-detected small {
+  display: block;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.maven-welcome {
+  padding: 4px 14px 16px;
+}
+.maven-poms {
+  margin: 4px 0 8px;
+  max-height: 130px;
+}
+.maven-welcome .trust-maven {
+  margin-top: 12px;
+}
+.maven-demo {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 10px 7px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+.maven-welcome .maven-demo {
+  margin-top: 18px;
+  border: none;
+  border-top: 1px solid var(--border);
+  padding: 14px 0 0;
+}
+.maven-poms button,
+.maven-demo button {
+  width: 100%;
+  padding: 4px;
+  justify-content: flex-start;
+  color: var(--accent);
+}
+.maven-demo .demo-run {
+  margin-top: 4px;
+  color: var(--green);
 }
 .goals-input {
   grid-column: 1/-1;
