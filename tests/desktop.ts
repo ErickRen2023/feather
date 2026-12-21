@@ -54,7 +54,13 @@ export function nativeSession(dir: string, config?: string, env: NodeJS.ProcessE
   return { request, close: () => child.stdin.end() }
 }
 
-export async function connectDesktop(p: Page, dir: string, example = false, config?: string) {
+export async function connectDesktop(
+  p: Page,
+  dir: string,
+  example = false,
+  config?: string,
+  confirmGo?: () => Promise<boolean>,
+) {
   p.on('pageerror', (error) => {
     throw error
   })
@@ -63,11 +69,18 @@ export async function connectDesktop(p: Page, dir: string, example = false, conf
   const native = nativeSession(dir, config)
   p.on('close', () => native.close())
   let locale = 'en'
-  await p.exposeFunction('requestFromDesktop', (cmd: string, args: unknown) => {
+  await p.exposeFunction('requestFromDesktop', async (cmd: string, args: unknown) => {
     if (cmd === 'set_language') locale = (args as { locale: string }).locale
     if (example && cmd === 'choose_project') return null
     if (cmd === 'titlebar_metrics') return [26, 64]
     if (cmd.startsWith('plugin:')) return cmd.endsWith('is_fullscreen') ? false : 1
+    if (
+      confirmGo &&
+      cmd === 'go_action' &&
+      (args as { request: { kind: string } }).request.kind === 'trust'
+    ) {
+      return native.request(cmd, { locale, ...(args as object), goTrust: await confirmGo() })
+    }
     return native.request(cmd, { locale, ...(args as object) })
   })
   await p.addInitScript(() => {

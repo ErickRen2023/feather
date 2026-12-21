@@ -903,6 +903,8 @@ export class Workbench {
     window.clearTimeout(this.timer)
     const b = this.active
     if (!b || b.library || b.text.length > 500000 || !this.pluginEnabled(b.path)) return
+    // Keep compiler and vet reports visible while the new tab awaits live diagnostics.
+    if (!this.issues.length && this.go?.trusted) this.issues = this.go.reportedIssues(b)
     this.timer = window.setTimeout(async () => {
       if (seq !== this.analysis || b !== this.active) return
       this.sync()

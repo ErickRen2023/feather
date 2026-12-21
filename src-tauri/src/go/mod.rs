@@ -287,6 +287,10 @@ impl Service {
                 if !confirm() {
                     return Ok(json!(false));
                 }
+                // A project can be replaced while its confirmation sheet is open.
+                if self.0.lock().unwrap().id != root.id {
+                    return Err(tr("project.changed").into());
+                }
                 fs::create_dir_all(&home)
                     .and_then(|_| fs::write(&trust, []))
                     .map_err(|e| e.to_string())?;
@@ -399,5 +403,30 @@ impl Service {
         };
         response["log"] = json!(job.drain());
         Ok(response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_or_stale_confirmation_does_not_trust_a_project() {
+        let workspace = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let root = Root::new(workspace.path().to_owned(), false).unwrap();
+        let next = Root::new(config.path().to_owned(), false).unwrap();
+        let service = Service::default();
+        service.reset(root.id);
+
+        let rejected = service.action(&root, config.path(), Request::Trust, || false);
+        assert_eq!(rejected.unwrap(), json!(false));
+        assert!(service
+            .action(&root, config.path(), Request::Trust, || {
+                service.reset(next.id);
+                true
+            })
+            .is_err());
+        assert_eq!(fs::read_dir(config.path()).unwrap().count(), 0);
     }
 }

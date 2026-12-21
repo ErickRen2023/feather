@@ -129,6 +129,7 @@ export function goIssue(text: string, p: Problem): Issue {
 export class GoSession {
   open = false
   trusted = false
+  trustPending = false
   detected = false
   modules: Module[] = []
   dirs: string[] = []
@@ -247,7 +248,8 @@ export class GoSession {
   }
   private async check() {
     if (this.disposed) return
-    if (this.checking || this.busy || document.hidden) {
+    // The macOS webview can still be hidden on initial mount. Only defer later polls.
+    if (this.checking || this.busy || (this.stamp && document.hidden)) {
       this.schedule()
       return
     }
@@ -274,7 +276,9 @@ export class GoSession {
     }
   }
   async trust() {
-    if (this.busy) return
+    if (this.busy || this.trustPending || this.disposed) return
+    this.trustPending = true
+    this.notify()
     try {
       if (this.trusted) {
         await this.invoke({ kind: 'revoke' })
@@ -283,14 +287,16 @@ export class GoSession {
         this.status = 'idle'
         this.log = []
         this.history = []
-      } else if (await this.invoke<boolean>({ kind: 'trust' })) {
+      } else if ((await this.invoke<boolean>({ kind: 'trust' })) && !this.disposed) {
         this.trusted = true
         void this.refreshSdk()
         await this.task({ kind: 'sync' })
       }
-      this.notify()
     } catch (e) {
       this.fail(e)
+    } finally {
+      this.trustPending = false
+      this.notify()
     }
   }
   async refreshSdk() {
@@ -550,8 +556,11 @@ export class GoSession {
       this.wb.tabs.find((b) => b.path === p.path)?.text ?? normalize(await this.wb.project.read(p.path))
     if (!this.disposed) await this.wb.open(p.path, { path: p.path, ...goIssue(text, p) })
   }
+  reportedIssues(b: Buffer) {
+    return this.problems.filter((p) => p.path === b.path).map((p) => goIssue(b.text, p))
+  }
   async issues(b: Buffer) {
-    const issues = this.problems.filter((p) => p.path === b.path).map((p) => goIssue(b.text, p))
+    const issues = this.reportedIssues(b)
     if (this.trusted && this.sdk?.gopls && this.owner(b.path) && b.path.endsWith('.go')) {
       try {
         const lsp =

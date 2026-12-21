@@ -43,6 +43,8 @@ FEATHER_GO_IT=1 FEATHER_GO_INSTALL_IT=1 npx playwright test tests/go-model.spec.
 
 第一条在临时目录使用真实工作区、进程和本地模块代理。第二条额外联网下载 SDK 并安装工具。可用 `FEATHER_GO_INSTALL_VERSION` 指定版本。详情见[验收记录](go-acceptance.md)。
 
+要记录界面操作，可将 `FEATHER_GO_EVIDENCE` 设为临时目录的绝对路径。默认无头执行，按引擎保存各步骤的截图。详见 [Go 流程测试集](go-ui-test-cases.md)。
+
 ## Java 和 Maven 集成测试
 
 使用 JDK 21、Git、Cargo、curl、tar 和 unzip。在构建前端后运行以下命令。

@@ -43,7 +43,7 @@ function Welcome({ wb, session: s }: Props) {
         ))}
       </div>
       <p>{tr('go.ui.trustHint', { name: wb.project.name })}</p>
-      <button className="trust-maven" disabled={s.busy} onClick={() => void s.trust()}>
+      <button className="trust-maven" disabled={s.busy || s.trustPending} onClick={() => void s.trust()}>
         {tr('go.ui.trust')}
       </button>
     </div>
@@ -286,7 +286,7 @@ export function GoPanel(props: Props) {
             <Tool
               icon={ShieldOff}
               label={tr('maven.revoke')}
-              disabled={s.busy}
+              disabled={s.busy || s.trustPending}
               onClick={() => void s.trust()}
             />
           </>

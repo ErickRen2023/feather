@@ -4,17 +4,18 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildBridge, connectDesktop } from './desktop'
+import { goEvidence } from './go-evidence'
 import { pom, put } from './mavenFixture'
 
 test.beforeAll(buildBridge)
 
-async function project(page: Page, files: Record<string, string>) {
+async function project(page: Page, files: Record<string, string>, confirmGo?: () => Promise<boolean>) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'feather-go-ui-')))
   const root = join(dir, 'project')
   const path = (name: string) => join(root, name)
   const write = (name: string, value: string) => put(path(name), value)
   for (const [name, value] of Object.entries(files)) write(name, value)
-  await connectDesktop(page, root, false, join(dir, 'config'))
+  await connectDesktop(page, root, false, join(dir, 'config'), confirmGo)
   await page.goto('/')
   return {
     path,
@@ -38,6 +39,7 @@ test('the first and last Go file control the right rail independently of Maven',
     await expect(active).toContainText('main.ts')
     await expect(go).toHaveCount(0)
     await expect(maven).toHaveCount(0)
+    await goEvidence(page, 'U01-typescript')
     p.write('go.mod', goMod)
     p.write('main.go', 'package main\nfunc main(){}\n')
     await expect(go).toBeVisible({ timeout: 15000 })
@@ -122,6 +124,7 @@ test.describe('real Go tools', () => {
       await node('helper.go').click()
       const code = page.locator('.current .cm-content')
       await expect(code).toContainText('local dependency')
+      await goEvidence(page, 'U02-replace')
       await expect(code).toHaveAttribute('contenteditable', 'false')
       await node(/^Go SDK go1\./).click()
       await node('fmt').click()
@@ -298,6 +301,7 @@ func main(){if err:=os.WriteFile("generated.go", []byte("package main\\nconst Ge
       await pkg.selectOption('cmd/worker')
       await item('Go Run').dblclick()
       await expect(log).toContainText('worker ready', { timeout: 45000 })
+      await goEvidence(page, 'U06-worker')
       await button('停止').click()
       await expect(status).toContainText('已取消')
       await button('重新执行').click()
@@ -332,8 +336,199 @@ func main(){if err:=os.WriteFile("generated.go", []byte("package main\\nconst Ge
       await panel.locator('.go-problems button').filter({ hasText: 'bad/printf.go:3:' }).first().click()
       await expect(page.getByRole('tab', { selected: true })).toContainText('printf.go')
       await expect(page.locator('.status')).toContainText('行 3')
+      await goEvidence(page, 'U07-vet')
       await item('执行历史').click()
       await expect(panel.getByRole('treeitem', { name: /Go Run · cmd\/worker/ }).first()).toBeVisible()
+    } finally {
+      await p.close()
+    }
+  })
+})
+
+test('a second click cannot queue another Go trust dialog while confirmation is pending', async ({
+  page,
+}) => {
+  const p = await project(page, { 'go.mod': goMod, 'main.go': 'package main\nfunc main(){}\n' })
+  try {
+    await page.locator('.go-rail button[aria-label="Go"]').click()
+    // Keep the actual request pending for the duration of a double click.
+    await page.evaluate(() => {
+      type Transport = { invoke: (name: string, data: { request?: { kind?: string } }) => unknown }
+      const w = window as unknown as {
+        __TAURI_INTERNALS__: Transport
+        requests: number
+        resume: () => void
+      }
+      const invoke = w.__TAURI_INTERNALS__.invoke
+      w.requests = 0
+      const pending = new Promise<void>((resolve) => (w.resume = resolve))
+      w.__TAURI_INTERNALS__.invoke = async (name, data) => {
+        if (name === 'go_action' && data.request?.kind === 'trust') {
+          w.requests++
+          await pending
+        }
+        return invoke(name, data)
+      }
+    })
+    const trust = page.locator('aside.go .trust-maven')
+    await trust.dblclick()
+    const requests = await page.evaluate(() => {
+      const w = window as unknown as { requests: number; resume: () => void }
+      w.resume()
+      return w.requests
+    })
+    expect(requests).toBe(1)
+    await expect(trust).toHaveCount(0)
+  } finally {
+    await p.close()
+  }
+})
+
+test.describe('Go workflow across workspace changes', () => {
+  test.skip(process.env.FEATHER_GO_IT !== '1', 'Set FEATHER_GO_IT=1 with a Go SDK installed')
+  test.setTimeout(150000)
+
+  test('external go.work creation, edits and deletion update use paths without a manual reload', async ({
+    page,
+  }) => {
+    const p = await project(page, {
+      'go.mod': goMod,
+      'main.go': 'package main\nfunc main(){}\n',
+      'other/go.mod': 'module example.test/other\ngo 1.22\n',
+      'other/value.go': 'package other\nconst Value = 1\n',
+    })
+    try {
+      const panel = page.locator('aside.go')
+      await page.locator('.go-rail button[aria-label="Go"]').click()
+      await panel.getByRole('button', { name: '信任并导入 Go 工程' }).click()
+      await expect(panel.getByRole('status')).toContainText('成功', { timeout: 45000 })
+      await panel.getByLabel('目标模块').selectOption('')
+      const workspace = panel.getByRole('treeitem', { name: '工作区', exact: true })
+      await expect(workspace).toHaveCount(0)
+      const first = 'go 1.22\nuse (\n .\n ./other\n)\n'
+      p.write('go.work', first)
+      await expect(workspace).toBeVisible({ timeout: 20000 })
+      await workspace.click()
+      const other = panel.getByText('use ' + p.path('other'), { exact: true })
+      await expect(other).toBeVisible()
+      await goEvidence(page, 'U18-workspace')
+      p.write('go.work', 'go 1.22\nuse .\n')
+      await expect(other).toHaveCount(0, { timeout: 20000 })
+      await expect(panel.getByText('use ' + p.path(''), { exact: true })).toBeVisible()
+      await expect(panel.getByRole('status')).toContainText('成功')
+      expect(readFileSync(p.path('go.work'), 'utf8')).toBe('go 1.22\nuse .\n')
+      rmSync(p.path('go.work'))
+      await expect(workspace).toHaveCount(0, { timeout: 20000 })
+      await expect(panel.getByLabel('目标模块').locator('option')).toHaveCount(2)
+      await expect(panel.getByRole('status')).toContainText('成功')
+    } finally {
+      await p.close()
+    }
+  })
+
+  test('mixed project from cancelled trust to import, run, SDK sources, generation and revoke', async ({
+    page,
+  }) => {
+    // Only the confirmation surface changes in a headless browser. The Rust service
+    // decides whether to persist trust and whether the tools may run.
+    const p = await project(
+      page,
+      {
+        'pom.xml': pom('mixed'),
+        'Desktop.java': 'public class Desktop {}\n',
+        'go.mod': goMod,
+        'main.go':
+          'package main\n\nimport "fmt"\n\n//go:generate go run ./tool\nfunc main() { fmt.Println(greeting()) }\n',
+        'sibling.go': 'package main\n\nfunc greeting() string { return "Feather desktop 42" }\n',
+        'tool/main.go':
+          'package main\nimport "os"\nfunc main(){if err:=os.WriteFile("generated.go",[]byte("package main\\nconst Created = 42\\n"),0644);err!=nil{panic(err)}}\n',
+      },
+      () => page.evaluate(() => window.confirm('Go')),
+    )
+    try {
+      const go = page.locator('.go-rail button[aria-label="Go"]')
+      const maven = page.locator('.maven-rail button[aria-label="Maven"]')
+      const panel = page.locator('aside.go')
+      const trust = panel.getByRole('button', { name: '信任并导入 Go 工程' })
+      const status = panel.getByRole('status')
+      const output = panel.getByRole('log')
+      const main = page.locator('.tree-row[title="main.go"]')
+      const editor = page.locator('.current .cm-content')
+      const button = (name: string) => panel.getByRole('button', { name, exact: true })
+      const item = (name: string) => panel.getByRole('treeitem', { name, exact: true })
+      await expect(maven).toBeVisible()
+      await expect(go).toBeVisible()
+      await main.click()
+      await go.click()
+      await expect(trust).toBeEnabled()
+      await goEvidence(page, 'U19-trust')
+      const confirm = async (accept: boolean) => {
+        const dialog = page.waitForEvent('dialog')
+        const click = trust.click()
+        const prompt = await dialog
+        expect(prompt.type()).toBe('confirm')
+        if (accept) await prompt.accept()
+        else await prompt.dismiss()
+        await click
+      }
+      await confirm(false)
+      await expect(trust).toBeEnabled()
+      await expect(panel.getByLabel('目标模块')).toHaveCount(0)
+      await expect(page.locator('.go-launch')).toHaveCount(0)
+      expect(existsSync(p.path('generated.go'))).toBe(false)
+      await confirm(true)
+      await expect(status).toContainText('成功', { timeout: 45000 })
+      await expect(panel.getByLabel('目标模块')).toContainText('example.test/app')
+      await maven.click()
+      await expect(page.locator('aside.maven')).toBeVisible()
+      await expect(panel).toHaveCount(0)
+      await goEvidence(page, 'U19-maven')
+      await go.click()
+      await button('隐藏侧栏').click()
+      await expect(panel).toHaveCount(0)
+      await go.click()
+      await expect(editor).toContainText('fmt.Println(greeting())')
+      await item('Go Run').dblclick()
+      await expect(output).toContainText('Feather desktop 42', { timeout: 45000 })
+      await expect(output).toContainText('run .')
+      await expect(status).toContainText('退出码 0')
+      await goEvidence(page, 'U19-run')
+      await button('Go 语言设置').click()
+      const settings = page.locator('.go-settings')
+      await expect(settings.locator('#go-sdk')).toContainText('go1.')
+      await expect(settings.getByLabel('GOPROXY')).toBeAttached()
+      const switches = settings.getByRole('switch')
+      await expect(switches).toHaveCount(3)
+      for (const toggle of await switches.all()) await expect(toggle).toBeChecked()
+      await goEvidence(page, 'U19-settings')
+      await page.keyboard.press('Escape')
+      const node = (name: string | RegExp) =>
+        page.getByRole('treeitem', { name, exact: typeof name === 'string' })
+      await node('外部库').click()
+      await node(/^Go SDK go1\./).click()
+      await node('fmt').click()
+      await node('print.go').click()
+      await expect(editor).toContainText('package fmt')
+      await expect(editor).toHaveAttribute('contenteditable', 'false')
+      await expect(panel).toBeVisible()
+      await goEvidence(page, 'U19-library')
+      await main.click()
+      await item('检查').click()
+      await item('Go Vet 包').dblclick()
+      await expect(output).toContainText('vet .', { timeout: 45000 })
+      await expect(status).toContainText('退出码 0', { timeout: 45000 })
+      expect(existsSync(p.path('generated.go'))).toBe(false)
+      await page.locator('.go-launch[aria-label="Go Generate 文件"]').click()
+      await expect(page.locator('.tree-row[title="generated.go"]')).toBeVisible({ timeout: 45000 })
+      await expect(status).toContainText('成功')
+      expect(readFileSync(p.path('generated.go'), 'utf8')).toContain('const Created = 42')
+      await goEvidence(page, 'U19-generate')
+      await button('撤销信任').click()
+      await expect(trust).toBeEnabled()
+      await expect(page.locator('.go-launch')).toHaveCount(0)
+      await expect(item('Go Run')).toHaveCount(0)
+      await expect(maven).toBeVisible()
+      await goEvidence(page, 'U19-revoked')
     } finally {
       await p.close()
     }

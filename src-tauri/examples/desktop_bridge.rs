@@ -65,7 +65,7 @@ fn handle(desktop: &Desktop, input: Value) -> Result<Value, String> {
             root,
             config,
             serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?,
-            || true,
+            || input["goTrust"].as_bool().unwrap_or(true),
         )?,
         "maven_action" => desktop.maven.action(
             root,

@@ -249,12 +249,16 @@ async fn go_action(
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<go::Service>()
             .action(&root, &config, request, || {
+                let Some(window) = app.get_webview_window("main") else {
+                    return false;
+                };
                 app.dialog()
                     .message(
                         tr("go.ui.trustHint")
                             .replace("{name}", &root.directory().unwrap().display().to_string()),
                     )
                     .title(tr("go.ui.trust"))
+                    .parent(&window)
                     .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
                     .blocking_show()
             })
