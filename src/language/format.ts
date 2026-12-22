@@ -5,7 +5,7 @@ import { pluginFor } from './plugins'
 export type FormatRequest = { language: 'Java' | 'Go'; text: string }
 
 export function formatter(wb: Workbench, b?: Buffer) {
-  if (!b || b.library || !wb.pluginEnabled(b.path)) return
+  if (!b || b.library || wb.isReadOnly(b.path) || !wb.pluginEnabled(b.path)) return
   const lang = pluginFor(b.path)?.id
   if (lang === 'Java' || lang === 'Go') return lang
 }
@@ -41,7 +41,9 @@ export async function formatDocument(wb: Workbench) {
   const text = doc.toString()
   try {
     const [formatted, { diff }] = await Promise.all([
-      formattedSource({ language, text }),
+      language === 'Go' && wb.go
+        ? wb.go.format(b.path, text, false).then((r) => r.formatted)
+        : formattedSource({ language, text }),
       import('@codemirror/merge'),
     ])
     if (wb.active !== b || view !== wb.editor || !formatter(wb, b)) return

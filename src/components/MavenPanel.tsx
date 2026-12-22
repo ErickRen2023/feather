@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import {
   Box,
   ChevronRight,
@@ -20,6 +20,8 @@ import { mavenLabel, type Build, type MavenSession, type Module } from '../works
 import type { Workbench } from '../workspace/workbench'
 import { Branch } from './TreeBranch'
 import { Tool } from './Icons'
+import { Goal, TaskOutput } from './ToolControls'
+import { GoPanel } from './GoPanel'
 import './java.css'
 
 const phases = [
@@ -27,60 +29,6 @@ const phases = [
   'validate initialize generate-sources process-sources generate-resources process-resources compile process-classes generate-test-sources process-test-sources generate-test-resources process-test-resources test-compile process-test-classes test prepare-package package pre-integration-test integration-test post-integration-test verify install deploy',
   'pre-site site post-site site-deploy',
 ].flatMap((group) => group.split(' '))
-
-function Goal({
-  goal,
-  label,
-  run,
-  disabled,
-}: {
-  goal: string
-  label: string
-  run: (goal: string) => void
-  disabled: boolean
-}) {
-  const [menu, setMenu] = useState(false)
-  return (
-    <div className="goal">
-      <button
-        role="treeitem"
-        className="tree-row java-leaf"
-        title={tr('maven.double', { goal })}
-        disabled={disabled}
-        onDoubleClick={() => run(goal)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') run(goal)
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault()
-          setMenu(true)
-        }}
-      >
-        <Play size={12} />
-        <span className="truncate">{label}</span>
-      </button>
-      {menu && (
-        <button
-          role="menuitem"
-          className="run-goal"
-          autoFocus
-          onMouseDown={(e) => e.preventDefault()}
-          onBlur={() => setMenu(false)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setMenu(false)
-          }}
-          onClick={() => {
-            setMenu(false)
-            run(goal)
-          }}
-        >
-          <Play size={13} />
-          {tr('maven.run')} {label}
-        </button>
-      )}
-    </div>
-  )
-}
 
 type ProjectProps = {
   wb: Workbench
@@ -252,7 +200,6 @@ function Sample({ wb, session }: { wb: Workbench; session: MavenSession }) {
 function Panel({ wb, session: s }: { wb: Workbench; session: MavenSession }) {
   const [goals, setGoals] = useState('')
   const [selected, select] = useState('')
-  const output = useRef<HTMLPreElement>(null)
   const choices = Array.from(
     new Set(s.projects.flatMap((p) => [p.root, ...p.modules.map((m) => m.pom)])),
   )
@@ -262,11 +209,8 @@ function Panel({ wb, session: s }: { wb: Workbench; session: MavenSession }) {
   const actions = ['clean', 'build', 'test', 'package', 'install', 'clean package', 'clean install']
   const run = (v: string) => void s.execute({ kind: 'run', pom, goals: v === 'build' ? 'package' : v })
   const profiles = [...new Set(s.modules.flatMap((m) => m.profiles))]
-  useEffect(() => {
-    if (output.current) output.current.scrollTop = output.current.scrollHeight
-  }, [s.log])
   return (
-    <aside className="sidebar maven" aria-label="Maven">
+    <aside className="sidebar tool-window maven" aria-label="Maven">
       <header className="side-heading">
         <strong>Maven</strong>
         <div className="spacer" />
@@ -419,30 +363,41 @@ function Panel({ wb, session: s }: { wb: Workbench; session: MavenSession }) {
           </div>
         </>
       )}
-      {s.status !== 'idle' && (
-        <div className={'maven-status ' + s.status} role="status">
-          {tr(`maven.${s.status}`)}
-        </div>
-      )}
-      {!!s.log.length && (
-        <pre ref={output} className="scroll" role="log" aria-label={tr('maven.output')}>
-          {s.log.join('\n')}
-        </pre>
-      )}
+      <TaskOutput status={s.status} log={s.log} label={tr('maven.output')} />
     </aside>
   )
 }
 
-export function MavenPanel({ wb }: { wb: Workbench }) {
-  const s = wb.maven
-  if (!s?.poms.length) return null
+export function ToolWindows({ wb, settings }: { wb: Workbench; settings: (run?: boolean) => void }) {
+  const maven = wb.maven?.poms.length ? wb.maven : undefined
+  const go = wb.go?.detected ? wb.go : undefined
+  if (!maven && !go) return null
   return (
     <>
-      {s.open && <Panel wb={wb} session={s} key={wb.project.nativeId} />}
-      <nav className="rail maven-rail">
-        <Tool label="Maven" active={s.open} onClick={() => s.setOpen(!s.open)}>
-          <span className={'maven-icon ' + s.status}>Maven</span>
-        </Tool>
+      {go?.open ? (
+        <GoPanel wb={wb} session={go} settings={settings} key={wb.project.nativeId} />
+      ) : (
+        maven?.open && <Panel wb={wb} session={maven} key={wb.project.nativeId} />
+      )}
+      <nav className={'rail tools-rail' + (maven ? ' maven-rail' : '') + (go ? ' go-rail' : '')}>
+        {maven && (
+          <Tool
+            label="Maven"
+            active={maven.open && !go?.open}
+            onClick={() => {
+              const show = !maven.open || !!go?.open
+              if (go?.open) go.setOpen(false)
+              maven.setOpen(show)
+            }}
+          >
+            <span className={'maven-icon ' + maven.status}>Maven</span>
+          </Tool>
+        )}
+        {go && (
+          <Tool label="Go" active={go.open} onClick={() => go.setOpen(!go.open)}>
+            <span className={'go-icon ' + go.status}>Go</span>
+          </Tool>
+        )}
       </nav>
     </>
   )

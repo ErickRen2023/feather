@@ -4,7 +4,12 @@ import type { ProjectIndex } from './indexer'
 import type { ScriptService } from './typescript'
 
 export type RelatedScope = 'all' | 'symbols' | 'files'
-export type RelatedHit = Location & { relation?: Message }
+export type RelatedHit = Location & {
+  relation?: Message
+  preview?: string
+  line?: number
+  column?: number
+}
 function stem(path: string) {
   return fileName(path)
     .replace(/\.[^.]+$/, '')

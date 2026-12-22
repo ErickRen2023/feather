@@ -3,9 +3,9 @@ use regex::Regex;
 use std::{
     collections::VecDeque,
     fs,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         LazyLock, Mutex,
@@ -50,7 +50,7 @@ impl Redactor {
             }
         }
     }
-    fn add(&mut self, text: &str) {
+    pub(crate) fn add(&mut self, text: &str) {
         let value = text.trim();
         if value.is_empty() {
             return;
@@ -67,7 +67,7 @@ impl Redactor {
         }
         self.0.push(value.to_owned());
     }
-    fn clean(&self, line: &str) -> String {
+    pub(crate) fn clean(&self, line: &str) -> String {
         if SECRET.is_match(line) {
             return "[…]".into();
         }
@@ -77,6 +77,22 @@ impl Redactor {
         }
         text.chars().take(4096).collect()
     }
+}
+
+// Each child is spawned into its own process group. Stop go run, generators,
+// language servers and their descendants, even if a descendant holds a pipe.
+pub(crate) fn terminate(child: &mut Child) {
+    #[cfg(unix)]
+    // SAFETY: the spawned child is the leader of a private process group.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &child.id().to_string()])
+        .output();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[derive(Default)]
@@ -123,7 +139,12 @@ impl Job {
             let line = String::from_utf8_lossy(&buf);
             let line = ANSI.replace_all(line.trim_end(), "");
             if let Some(filter) = log {
-                self.append(filter.clean(&line));
+                let clean = filter.clean(&line);
+                if output.len() < 1024 * 1024 {
+                    output.push_str(&clean);
+                    output.push('\n');
+                }
+                self.append(clean);
             } else if output.len() < 1024 * 1024 {
                 output.push_str(&line);
                 output.push('\n');
@@ -135,6 +156,62 @@ impl Job {
         self.run(cmd, None).map(|(_, out)| out)
     }
     pub fn run(&self, cmd: &mut Command, log: Option<&Redactor>) -> Result<(bool, String), String> {
+        self.stream(cmd, log, "maven.start")
+            .map(|(status, out)| (status.success(), out))
+    }
+
+    pub fn stream(
+        &self,
+        cmd: &mut Command,
+        log: Option<&Redactor>,
+        start: &'static str,
+    ) -> Result<(ExitStatus, String), String> {
+        let mut child = self.spawn(cmd, start, false)?;
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        thread::scope(|s| {
+            let a = s.spawn(move || self.read(stdout, log));
+            let b = s.spawn(move || self.read(stderr, log));
+            let status = self.wait(&mut child, None, || a.is_finished() && b.is_finished())?;
+            Ok((status, a.join().unwrap() + &b.join().unwrap()))
+        })
+    }
+
+    // Read both pipes concurrently. A stopped command must not hang on a full pipe.
+    pub fn output(&self, cmd: &mut Command, input: Option<&[u8]>) -> Result<Output, String> {
+        fn collect(pipe: impl Read) -> Result<Vec<u8>, String> {
+            const LIMIT: u64 = 64 * 1024 * 1024;
+            let mut data = Vec::new();
+            let mut reader = pipe.take(LIMIT + 1);
+            reader.read_to_end(&mut data).map_err(|e| e.to_string())?;
+            if data.len() as u64 > LIMIT {
+                return Err(tr("go.long").into());
+            }
+            Ok(data)
+        }
+        let mut child = self.spawn(cmd, "go.start", input.is_some())?;
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        thread::scope(|s| {
+            if let (Some(mut stdin), Some(bytes)) = (child.stdin.take(), input) {
+                s.spawn(move || {
+                    let _ = stdin.write_all(bytes);
+                });
+            }
+            let a = s.spawn(move || collect(stdout));
+            let b = s.spawn(move || collect(stderr));
+            let status = self.wait(&mut child, input.map(|_| Duration::from_secs(12)), || {
+                a.is_finished() && b.is_finished()
+            })?;
+            Ok(Output {
+                status,
+                stdout: a.join().unwrap()?,
+                stderr: b.join().unwrap()?,
+            })
+        })
+    }
+
+    fn spawn(&self, cmd: &mut Command, start: &'static str, input: bool) -> Result<Child, String> {
         if self.stopped() {
             return Err(tr("maven.cancelled").into());
         }
@@ -148,39 +225,43 @@ impl Job {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        let mut child = cmd
-            .stdout(Stdio::piped())
+        cmd.stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .stdin(Stdio::null())
+            .stdin(if input { Stdio::piped() } else { Stdio::null() })
             .spawn()
-            .map_err(|_| tr("maven.start"))?;
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        thread::scope(|s| {
-            let a = s.spawn(move || self.read(stdout, log));
-            let b = s.spawn(move || self.read(stderr, log));
-            let status = loop {
+            .map_err(|_| tr(start).into())
+    }
+
+    fn wait(
+        &self,
+        child: &mut Child,
+        timeout: Option<Duration>,
+        finished: impl Fn() -> bool,
+    ) -> Result<ExitStatus, String> {
+        let since = std::time::Instant::now();
+        loop {
+            if finished() {
                 if let Some(result) = child.try_wait().map_err(|e| e.to_string())? {
-                    break result;
+                    return Ok(result);
                 }
-                if self.stopped() {
-                    #[cfg(unix)]
-                    // SAFETY: the spawned child is the leader of a private process group.
-                    unsafe {
-                        libc::kill(-(child.id() as i32), libc::SIGKILL);
-                    }
-                    #[cfg(windows)]
-                    let _ = Command::new("taskkill")
-                        .args(["/F", "/T", "/PID", &child.id().to_string()])
-                        .output();
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(tr("maven.cancelled").into());
-                }
-                thread::sleep(Duration::from_millis(60));
-            };
-            Ok((status.success(), a.join().unwrap() + &b.join().unwrap()))
-        })
+            }
+            if self.stopped() || timeout.is_some_and(|t| since.elapsed() >= t) {
+                terminate(child);
+                return Err(tr(if self.stopped() {
+                    "maven.cancelled"
+                } else {
+                    "go.timeout"
+                })
+                .into());
+            }
+            thread::sleep(Duration::from_millis(
+                if since.elapsed().as_millis() < 200 {
+                    8
+                } else {
+                    45
+                },
+            ));
+        }
     }
 }
 

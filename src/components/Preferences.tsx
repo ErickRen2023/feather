@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Coffee,
+  CodeXml,
   Check,
   Copy,
   Keyboard,
@@ -32,6 +33,9 @@ import { bindings, shortcutLabel, usesWheel } from '../input/keymap'
 import { Modal } from './Dialogs'
 import { Tool } from './Icons'
 import { KeymapPanel } from './KeymapPanel'
+import { GoSettings } from './GoSettings'
+import { Toggle } from './ToolControls'
+import type { Workbench } from '../workspace/workbench'
 import { JdkSettings } from './JdkSettings'
 import { CodePreview, type PreviewDraft } from './CodePreview'
 
@@ -42,24 +46,12 @@ const pages = {
   colors: ['settings.colors', Palette],
   plugins: ['settings.plugins', Blocks],
   java: ['java.settings', Coffee],
+  go: ['go.ui.settings', CodeXml],
   keymap: ['keymap.title', Keyboard],
 } as const
 type Page = keyof typeof pages
 const enableJavaHint = 'settings.enableJava'
 
-function Toggle({ checked, label, toggle }: { checked: boolean; label: string; toggle: () => void }) {
-  return (
-    <button
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      className="prefs-toggle"
-      onClick={toggle}
-    >
-      <span className={'toggle ' + (checked ? 'checked' : '')} />
-    </button>
-  )
-}
 function General({ settings: s, change }: Props) {
   return (
     <>
@@ -574,7 +566,7 @@ function Colors({ settings: s, change, draft }: Props & { draft: PreviewDraft })
 }
 
 const engineLabels = { typescript: 'plugin.ts', index: 'plugin.tree', syntax: 'color.syntax' } as const
-function Plugins({ settings: s, change, openJava }: Props & { openJava: () => void }) {
+function Plugins({ settings: s, change, open }: Props & { open: (page: 'java' | 'go') => void }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('filter.all')
   const disabled = s.disabledPlugins
@@ -584,6 +576,7 @@ function Plugins({ settings: s, change, openJava }: Props & { openJava: () => vo
       [
         plugin.id,
         plugin.id === 'Java' ? ['JDK', tr('plugin.java'), tr('java.settings')].join(' ') : '',
+        plugin.id === 'Go' ? ['gopls', 'goimports', tr('go.ui.settings')].join(' ') : '',
         ...plugin.extensions.map((ext) => '.' + ext),
       ]
         .join(' ')
@@ -648,14 +641,14 @@ function Plugins({ settings: s, change, openJava }: Props & { openJava: () => vo
                   {extensions.length > 0 && ' · ' + extensions.map((ext) => '.' + ext).join('  ')}
                 </small>
               </div>
-              {id === 'Java' && (
+              {(id === 'Java' || id === 'Go') && (
                 <button
                   className="prefs-link"
                   disabled={off}
-                  title={off ? tr(enableJavaHint) : undefined}
-                  onClick={openJava}
+                  title={off ? tr(id === 'Java' ? enableJavaHint : 'go.ui.enable') : undefined}
+                  onClick={() => open(id === 'Java' ? 'java' : 'go')}
                 >
-                  {tr('plugin.javaLink')} <ChevronRight size={14} />
+                  {tr(id === 'Java' ? 'plugin.javaLink' : 'go.ui.link')} <ChevronRight size={14} />
                 </button>
               )}
               <Toggle
@@ -676,28 +669,33 @@ function Plugins({ settings: s, change, openJava }: Props & { openJava: () => vo
   )
 }
 export function Preferences({
+  wb,
   settings: s,
   change,
   close,
   onJdkChange,
   initialPage,
-}: Props & { close: () => void; onJdkChange: () => void; initialPage: Page }) {
-  const [selected, select] = useState<Page>(initialPage)
+}: Props & { wb: Workbench; close: () => void; onJdkChange: () => void; initialPage: Page | 'goRun' }) {
+  const [selected, select] = useState<Page>(initialPage === 'goRun' ? 'go' : initialPage)
   const draft = useRef<EditorState | null>(null)
   const [expanded, setExpanded] = useState(true)
-  const javaDisabled = s.disabledPlugins.includes('Java')
-  const page = selected === 'java' && javaDisabled ? 'plugins' : selected
-  const languagePage = page === 'plugins' || page === 'java'
+  function disabled(id: Page) {
+    return (
+      (id === 'java' && s.disabledPlugins.includes('Java')) ||
+      (id === 'go' && s.disabledPlugins.includes('Go'))
+    )
+  }
+  const page = disabled(selected) ? 'plugins' : selected
+  const languagePage = page === 'plugins' || page === 'java' || page === 'go'
   const props = { settings: s, change }
   function navItem(id: Page) {
     const [label, Icon] = pages[id]
-    const disabled = id === 'java' && javaDisabled
     return (
       <button
         className={page === id ? 'selected' : ''}
         aria-pressed={page === id}
-        disabled={disabled}
-        title={disabled ? tr(enableJavaHint) : undefined}
+        disabled={disabled(id)}
+        title={disabled(id) ? tr(id === 'java' ? enableJavaHint : 'go.ui.enable') : undefined}
         onClick={() => select(id)}
       >
         <Icon size={16} />
@@ -726,6 +724,7 @@ export function Preferences({
           <div id="language-pages" role="group" aria-labelledby="language-support" hidden={!expanded}>
             {navItem('plugins')}
             {navItem('java')}
+            {navItem('go')}
           </div>
           {navItem('keymap')}
         </nav>
@@ -733,9 +732,9 @@ export function Preferences({
           <div className="settings-pane scroll list-pane" hidden={page !== 'plugins'}>
             <Plugins
               {...props}
-              openJava={() => {
+              open={(page) => {
                 setExpanded(true)
-                select('java')
+                select(page)
               }}
             />
           </div>
@@ -745,6 +744,9 @@ export function Preferences({
             {page === 'general' && <General {...props} />}
             {page === 'font' && <Fonts {...props} draft={draft} />}
             {page === 'colors' && <Colors {...props} draft={draft} />}
+            {page === 'go' && (
+              <GoSettings wb={wb} run={initialPage === 'goRun'} key={wb.project.nativeId} />
+            )}
             {page === 'java' && <JdkSettings changed={onJdkChange} />}
             {page === 'keymap' && <KeymapPanel map={s.keymap} change={(keymap) => change({ keymap })} />}
           </div>

@@ -1,6 +1,6 @@
 // Tool distributions are installed privately and atomically. Never source a shell
 // profile, modify the user's PATH, or put credentials/URLs in a diagnostic.
-use crate::i18n::tr;
+use crate::{i18n::tr, job::Job};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -45,13 +45,15 @@ fn curl(url: &str) -> Result<Command, String> {
     Ok(cmd)
 }
 
-fn fetch(url: &str, sha: Option<&str>, dest: &Path) -> Result<(), String> {
-    let status = curl(url)?
-        .arg("-o")
-        .arg(dest)
-        .status()
-        .map_err(|_| tr("tools.download"))?;
-    if !status.success() {
+fn success(cmd: &mut Command, job: Option<&Job>) -> bool {
+    match job {
+        Some(job) => job.output(cmd, None).is_ok_and(|r| r.status.success()),
+        None => cmd.output().is_ok_and(|r| r.status.success()),
+    }
+}
+
+fn fetch(url: &str, sha: Option<&str>, dest: &Path, job: Option<&Job>) -> Result<(), String> {
+    if !success(curl(url)?.arg("-o").arg(dest), job) {
         return Err(tr("tools.download").into());
     }
     if let Some(expected) = sha {
@@ -79,6 +81,15 @@ pub fn distribution_path(dir: &Path, url: &str, sha: Option<&str>) -> PathBuf {
 }
 
 pub fn distribution(dir: &Path, url: &str, sha: Option<&str>) -> Result<PathBuf, String> {
+    distribution_with_job(dir, url, sha, None)
+}
+
+pub fn distribution_with_job(
+    dir: &Path,
+    url: &str,
+    sha: Option<&str>,
+    job: Option<&Job>,
+) -> Result<PathBuf, String> {
     static INSTALL: Mutex<()> = Mutex::new(());
     let _guard = INSTALL.lock().unwrap();
     let dest = distribution_path(dir, url, sha);
@@ -90,7 +101,7 @@ pub fn distribution(dir: &Path, url: &str, sha: Option<&str>) -> Result<PathBuf,
     let file = tmp.path().join("distribution");
     let unpack = tmp.path().join("unpack");
     fs::create_dir(&unpack).map_err(|e| e.to_string())?;
-    fetch(url, sha, &file)?;
+    fetch(url, sha, &file, job)?;
     // BSD tar (macOS and Windows) also handles zip. Linux uses unzip for Wrapper zips.
     let mut cmd = if cfg!(target_os = "linux") && url.split('?').next().unwrap().ends_with(".zip") {
         let mut cmd = Command::new("unzip");
@@ -101,7 +112,7 @@ pub fn distribution(dir: &Path, url: &str, sha: Option<&str>) -> Result<PathBuf,
         cmd.arg("-xf").arg(&file).arg("-C").arg(&unpack);
         cmd
     };
-    if !cmd.output().is_ok_and(|r| r.status.success()) {
+    if !success(&mut cmd, job) {
         return Err(tr("tools.unpack").into());
     }
     let folder = fs::read_dir(unpack)
@@ -151,6 +162,7 @@ pub fn cfr(dir: &Path) -> Result<PathBuf, String> {
         "https://repo.maven.apache.org/maven2/org/benf/cfr/0.152/cfr-0.152.jar",
         Some(SHA),
         tmp.path(),
+        None,
     )?;
     tmp.persist(&jar).map_err(|e| e.to_string())?;
     Ok(jar)

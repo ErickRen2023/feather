@@ -54,6 +54,8 @@ pub struct Entry {
     path: String,
     folder: bool,
     size: u64,
+    #[serde(rename = "readOnly")]
+    read_only: bool,
 }
 
 fn message(e: io::Error) -> String {
@@ -143,7 +145,18 @@ impl Root {
 
     // Keep the same limits, ignores and symlink rules for the tree and Maven.
     // A periodic POM probe does not need sizes or a snapshot of all source files.
-    fn walk(&self, mut visit: impl FnMut(&str, bool, &fs::DirEntry)) -> Result<bool, String> {
+    pub(crate) fn walk(
+        &self,
+        visit: impl FnMut(&str, bool, &fs::DirEntry),
+    ) -> Result<bool, String> {
+        self.walk_filtered(|_| true, visit)
+    }
+
+    pub(crate) fn walk_filtered(
+        &self,
+        mut descend: impl FnMut(&Path) -> bool,
+        mut visit: impl FnMut(&str, bool, &fs::DirEntry),
+    ) -> Result<bool, String> {
         let mut count = 0;
         let mut pending = vec![self.path.clone()];
         while let Some(dir) = pending.pop() {
@@ -171,7 +184,7 @@ impl Root {
                 };
                 count += 1;
                 visit(relative, meta.is_dir(), &child);
-                if meta.is_dir() {
+                if meta.is_dir() && descend(&path) {
                     pending.push(path);
                 }
             }
@@ -196,21 +209,21 @@ impl Root {
         let mut truncated = false;
         let mut branch = None;
         if let Some(file) = &self.single {
+            let meta = self.resolve(file)?.metadata().map_err(message)?;
             entries.push(Entry {
                 path: file.clone(),
                 folder: false,
-                size: self.resolve(file)?.metadata().map_err(message)?.len(),
+                size: meta.len(),
+                read_only: meta.permissions().readonly(),
             });
         } else {
             truncated = self.walk(|relative, folder, child| {
+                let meta = (!folder).then(|| child.metadata().ok()).flatten();
                 entries.push(Entry {
                     path: relative.replace('\\', "/"),
                     folder,
-                    size: if folder {
-                        0
-                    } else {
-                        child.metadata().map(|m| m.len()).unwrap_or(0)
-                    },
+                    size: meta.as_ref().map_or(0, fs::Metadata::len),
+                    read_only: meta.is_some_and(|m| m.permissions().readonly()),
                 });
             })?;
             let git = self.path.join(".git");
@@ -319,6 +332,7 @@ impl Root {
             path: relative.to_owned(),
             folder: true,
             size: 0,
+            read_only: false,
         })
     }
 }

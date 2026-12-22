@@ -1,5 +1,13 @@
 export const fileName = (path: string) => path.split('/').pop()!
 export const parent = (path: string) => path.split('/').slice(0, -1).join('/')
+// Virtual sources have opaque root IDs. Keep them in storage and history only.
+export function sourceLabel(path: string) {
+  if (path.startsWith('go:/')) {
+    const [, kind, , ...tail] = path.split('/')
+    return [kind === 'sdk' ? 'Go SDK' : 'Go Modules', ...tail].join('/')
+  }
+  return path
+}
 export const ext = (path: string) => fileName(path).split('.').pop()!.toLowerCase()
 
 const families: Record<string, string> = {}

@@ -1,10 +1,9 @@
 // Workspace-scoped Maven integration. Never accept a classpath, wrapper command,
 // project directory or a trust decision from a project file.
-mod job;
 mod runtime;
 
+use crate::job::{Job, Redactor};
 use crate::{download, i18n::tr, java_settings, project::Root};
-use job::{Job, Redactor};
 use runtime::Runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

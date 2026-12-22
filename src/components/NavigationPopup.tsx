@@ -2,7 +2,7 @@ import { tr } from '../i18n'
 import { Text } from '@codemirror/state'
 import { CornerDownLeft, PanelBottomOpen, X } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { fileName, parent, type Location } from '../language/model'
+import { sourceLabel, fileName, parent, type Location } from '../language/model'
 import type { NavigationCandidates, Workbench } from '../workspace/workbench'
 import { FileIcon, Tool } from './Icons'
 
@@ -14,6 +14,17 @@ function previews(hits: NavigationCandidates['hits'], documents: Map<string, str
     if (path !== hit.path) {
       path = hit.path
       doc = Text.of((documents.get(path) ?? '').split('\n'))
+    }
+    if (!doc.length && hit.preview !== undefined) {
+      const col = Math.max(0, (hit.column ?? 1) - 1)
+      return {
+        hit,
+        number: hit.line ?? 1,
+        column: col + 1,
+        before: hit.preview.slice(0, col).trimStart(),
+        match: hit.preview.slice(col, col + hit.to - hit.from),
+        after: hit.preview.slice(col + hit.to - hit.from),
+      }
     }
     const from = Math.min(hit.from, doc.length)
     const line = doc.lineAt(from)
@@ -128,7 +139,7 @@ export function NavigationPopup({ wb, list }: Props) {
             tabIndex={-1}
             aria-selected={selected === i}
             className={'navigation-hit' + (selected === i ? ' selected' : '')}
-            title={hit.path + ':' + number + ':' + column}
+            title={sourceLabel(hit.path) + ':' + number + ':' + column}
             onMouseMove={() => select(i)}
             onClick={() => open(hit)}
           >
@@ -140,7 +151,7 @@ export function NavigationPopup({ wb, list }: Props) {
                 <small>
                   {number}:{column}
                 </small>
-                <small className="truncate">{parent(hit.path)}</small>
+                <small className="truncate">{parent(sourceLabel(hit.path))}</small>
               </span>
               <code className="truncate">
                 {before}

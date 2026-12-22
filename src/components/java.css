@@ -39,21 +39,21 @@
   color: var(--muted);
   margin-left: auto;
 }
-.rail.maven-rail {
+.rail.tools-rail {
   border: 0;
   border-left: 1px solid var(--edge);
   width: 42px;
 }
-.rail.maven-rail .on:after {
+.rail.tools-rail .on:after {
   left: auto;
   right: -3px;
 }
-.rail.maven-rail .tool {
+.rail.tools-rail .tool {
   height: auto;
   min-height: 66px;
   padding: 9px 0;
 }
-.maven-icon {
+.tools-rail .tool span {
   writing-mode: vertical-rl;
   font: 600 13px/1 var(--ui);
   letter-spacing: 0.5px;
@@ -61,26 +61,26 @@
 .status .maven-notice {
   color: var(--accent);
 }
-.maven-icon.running,
+.tools-rail .tool span.running,
 .maven-status.running {
   color: var(--accent);
 }
-.maven-icon.failed,
+.tools-rail .tool span.failed,
 .maven-status.failed,
-.maven .error {
+.tool-window .error {
   color: var(--red);
 }
-.sidebar.maven {
+.sidebar.tool-window {
   width: clamp(288px, 25vw, 410px);
   border-left: 1px solid var(--border);
 }
-.maven form {
+.tool-window form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(94px, 40%);
   gap: 7px;
   padding: 0 10px 10px;
 }
-.maven form select,
+.tool-window form select,
 .goals-input,
 .maven-settings input {
   display: flex;
@@ -193,7 +193,7 @@
 .maven-settings input:focus {
   border-color: var(--accent);
 }
-.maven .tree {
+.tool-window .tree {
   min-height: 70px;
 }
 .maven-value {
@@ -212,7 +212,7 @@
   color: var(--muted);
   font-size: 12px;
 }
-.maven pre {
+.tool-window pre {
   background: var(--editor);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -223,7 +223,7 @@
   user-select: text;
   cursor: text;
 }
-.maven .goal {
+.tool-window .goal {
   position: relative;
 }
 .run-goal {
@@ -265,7 +265,7 @@ button.java-associated {
   .workspace {
     position: relative;
   }
-  .sidebar.maven {
+  .sidebar.tool-window {
     position: absolute;
     top: 0;
     right: 42px;
@@ -275,10 +275,10 @@ button.java-associated {
     box-shadow: var(--shadow);
     width: min(328px, 78vw);
   }
-  .maven-rail {
+  .tools-rail {
     width: 42px;
   }
-  .maven .side-heading .tool {
+  .tool-window .side-heading .tool {
     display: inline-flex;
   }
 }

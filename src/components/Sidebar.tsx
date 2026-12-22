@@ -19,7 +19,7 @@ import { dirty, lineInfo, type Workbench } from '../workspace/workbench'
 import type { Entry } from '../workspace/storage'
 import type { BookmarkDigit } from '../workspace/bookmarks'
 import { hint, type Keymap } from '../input/keymap'
-import { fileName, parent, type Location } from '../language/model'
+import { sourceLabel, fileName, parent, type Location } from '../language/model'
 
 type TreeProps = {
   language: Locale
@@ -63,15 +63,16 @@ const Tree = memo(function Tree({ wb, entries, active, modified, expanded, openM
     <div className="tree scroll" role="tree" ref={container} aria-label={tr('project.files')}>
       {rows.map(({ item: { folder, path }, depth }) => {
         const open = wb.expanded.has(path)
+        const inactive = wb.go?.inactive(path)
         return (
           <button
             role="treeitem"
             aria-expanded={folder ? open : undefined}
             aria-selected={active === path}
-            title={path || wb.project.name}
+            title={inactive ? path + ' · ' + tr('go.inactive') : path || wb.project.name}
             key={path}
             className={'tree-row ' + (active === path ? 'selected ' : '') + (!path ? 'root-row' : '')}
-            style={{ paddingLeft: 7 + depth * 17 }}
+            style={{ paddingLeft: 7 + depth * 17, opacity: inactive ? 0.5 : undefined }}
             onContextMenu={(e) => {
               e.preventDefault()
               openMenu(e, path)
@@ -108,20 +109,28 @@ export function ResultRow({
   remove,
 }: {
   wb: Workbench
-  hit: Location & { digit?: BookmarkDigit; line?: number }
+  hit: Location & { digit?: BookmarkDigit; line?: number; column?: number; preview?: string }
   remove?: () => void
 }) {
   const { line, number, column } = lineInfo(wb.documents.get(hit.path) ?? '', hit.from)
   return (
     <div className="result-line">
-      <button className="result-hit" onClick={() => void wb.open(hit.path, hit)} title={hit.path}>
+      <button
+        className="result-hit"
+        onClick={() => void wb.open(hit.path, hit)}
+        title={sourceLabel(hit.path)}
+      >
         <span className="result-path">
           {hit.digit !== undefined && <span className="bookmark-digit">{hit.digit}</span>}
           <FileIcon path={hit.path} />
-          <span className="truncate">{hit.path}</span>
-          <small>{hit.to > hit.from ? number + ':' + column : (hit.line ?? number)}</small>
+          <span className="truncate">{sourceLabel(hit.path)}</span>
+          <small>
+            {hit.to > hit.from
+              ? (hit.line ?? number) + ':' + (hit.column ?? column)
+              : (hit.line ?? number)}
+          </small>
         </span>
-        <code className="truncate">{line || tr('bookmark.emptyLine')}</code>
+        <code className="truncate">{line || hit.preview || tr('bookmark.emptyLine')}</code>
       </button>
       {remove && <Tool icon={X} label={tr('bookmark.remove')} onClick={remove} size={14} />}
     </div>

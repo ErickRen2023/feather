@@ -1232,3 +1232,16 @@ main {
     max-width: 82px;
   }
 }
+
+.cm-go-actions .go-launch {
+  color: var(--green);
+  width: 18px;
+  font-size: 11px;
+  line-height: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.cm-go-actions .go-launch:hover {
+  background: var(--hover);
+  border-radius: 3px;
+}

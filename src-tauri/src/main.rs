@@ -3,9 +3,11 @@ use crate::i18n::tr;
 
 mod download;
 mod git;
+mod go;
 mod i18n;
 mod java;
 mod java_settings;
+mod job;
 mod libraries;
 mod maven;
 #[cfg(target_os = "macos")]
@@ -51,6 +53,7 @@ async fn choose_project(
     app: tauri::AppHandle,
     state: State<'_, ActiveProject>,
     maven: State<'_, maven::Service>,
+    go: State<'_, go::Service>,
     pending: State<'_, PendingPath>,
     single: bool,
     external: bool,
@@ -93,6 +96,7 @@ async fn choose_project(
     .map_err(|e| e.to_string())??;
     if let Some((root, snapshot)) = next {
         maven.reset(root.id);
+        go.reset(root.id);
         *state.0.lock().unwrap() = Some(root);
         return Ok(Some(snapshot));
     }
@@ -104,6 +108,7 @@ async fn open_example(
     app: tauri::AppHandle,
     state: State<'_, ActiveProject>,
     maven: State<'_, maven::Service>,
+    go: State<'_, go::Service>,
     files: Vec<(String, Option<String>)>,
 ) -> Result<Snapshot, String> {
     let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -118,6 +123,7 @@ async fn open_example(
     .await
     .map_err(|e| e.to_string())??;
     maven.reset(root.id);
+    go.reset(root.id);
     *state.0.lock().unwrap() = Some(root);
     Ok(snapshot)
 }
@@ -232,6 +238,36 @@ async fn java_analyze(
 }
 
 #[tauri::command]
+async fn go_action(
+    app: tauri::AppHandle,
+    state: State<'_, ActiveProject>,
+    id: u64,
+    request: go::Request,
+) -> Result<serde_json::Value, String> {
+    let config = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let root = state.get(id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<go::Service>()
+            .action(&root, &config, request, || {
+                let Some(window) = app.get_webview_window("main") else {
+                    return false;
+                };
+                app.dialog()
+                    .message(
+                        tr("go.ui.trustHint")
+                            .replace("{name}", &root.directory().unwrap().display().to_string()),
+                    )
+                    .title(tr("go.ui.trust"))
+                    .parent(&window)
+                    .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+                    .blocking_show()
+            })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn maven_action(
     app: tauri::AppHandle,
     state: State<'_, ActiveProject>,
@@ -335,12 +371,14 @@ fn main() {
         .manage(ActiveProject::default())
         .manage(java::Service::default())
         .manage(maven::Service::default())
+        .manage(go::Service::default())
         .invoke_handler(tauri::generate_handler![
             set_language,
             titlebar_metrics,
             java_jdk,
             java_analyze,
             maven_action,
+            go_action,
             git_action,
             choose_project,
             open_example,
