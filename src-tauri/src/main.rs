@@ -262,6 +262,12 @@ async fn python_action(
 ) -> Result<serde_json::Value, String> {
     let root = state.get(id)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let (title, hint) = match &request {
+            python::Request::Create { .. } => ("py.create", "py.createHint"),
+            python::Request::BootstrapPip => ("py.bootstrapPip", "py.bootstrapPipHint"),
+            python::Request::Install => ("py.install", "py.installHint"),
+            _ => ("py.activate", "py.trustHint"),
+        };
         app.state::<python::Service>()
             .action(&root, request, |exe| {
                 let Some(window) = app.get_webview_window("main") else {
@@ -269,11 +275,11 @@ async fn python_action(
                 };
                 app.dialog()
                     .message(
-                        tr("py.trustHint")
+                        tr(hint)
                             .replace("{name}", &root.directory().unwrap().display().to_string())
                             .replace("{exe}", &exe.display().to_string()),
                     )
-                    .title(tr("py.activate"))
+                    .title(tr(title))
                     .parent(&window)
                     .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
                     .blocking_show()

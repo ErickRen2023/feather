@@ -416,7 +416,10 @@ export class Workbench {
       }
       this.dismissCandidates()
       this.analysis++
-      if (!source) this.go?.invalidate()
+      if (!source) {
+        this.go?.invalidate()
+        if (this.python?.detected || this.python?.runtime) void this.python.discover()
+      }
       if (!source && (this.maven?.poms.length || listing.entries.some((e) => isPom(e.path))))
         this.maven?.invalidate()
       this.generation++

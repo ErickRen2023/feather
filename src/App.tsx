@@ -296,8 +296,14 @@ function Status({ settings, configure }: { settings: Settings; configure: (pytho
           {isPython(b.path) && wb.python && (
             <button
               onClick={() => configure(true)}
-              title={wb.python.runtime?.interpreter ?? tr('py.settings')}
+              title={
+                wb.python.error ||
+                (wb.python.missing
+                  ? tr('py.missing')
+                  : (wb.python.runtime?.interpreter ?? tr('py.settings')))
+              }
             >
+              {(wb.python.missing || wb.python.error) && <TriangleAlert size={14} />}
               {wb.python.label}
             </button>
           )}
@@ -611,6 +617,10 @@ export default function App() {
   })
   useEffect(() => {
     const flush = () => void wb.flushAutoSave()
+    const checkPython = () => {
+      if (wb.python?.runtime || wb.python?.projectVenv) void wb.python.discover()
+    }
+    window.addEventListener('focus', checkPython)
     const onVisibility = () => {
       if (document.hidden) flush()
     }
@@ -618,6 +628,7 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       window.removeEventListener('blur', flush)
+      window.removeEventListener('focus', checkPython)
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [])
@@ -1128,7 +1139,9 @@ export default function App() {
                             tr(`py.run.${a}`),
                             () => (wb.python?.runtime ? void wb.python.run(a) : setDialog('python')),
                             undefined,
-                            wb.python?.status === 'running' || (a === 'file' && b.path.endsWith('.pyi')),
+                            wb.python?.busy ||
+                              wb.python?.status === 'running' ||
+                              (a === 'file' && b.path.endsWith('.pyi')),
                           )}
                         </div>
                       ))}

@@ -1,9 +1,17 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  renameSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { buildBridge, connectDesktop } from './desktop'
+import { delimiter, join } from 'node:path'
+import { buildBridge, connectDesktop, nativeSession } from './desktop'
 import { put } from './mavenFixture'
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
@@ -228,6 +236,240 @@ test('server load failure keeps local editing and never reports a clean check', 
 
 test.describe('native Python integration', () => {
   test.beforeAll(buildBridge)
+  test('create .venv, install a local wheel, refresh packages and detect replacement', async ({
+    page: p,
+  }) => {
+    test.setTimeout(80000)
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'feather venv ')))
+    const py = process.env.FEATHER_PYTHON ?? 'python3'
+    const env = join(dir, '.venv')
+    const bin = join(env, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+    const interpreter = execFileSync(py, ['-I', '-c', 'import sys; print(sys.executable)'], {
+      encoding: 'utf8',
+    }).trim()
+    try {
+      const wheel = 'feather_sample-1.0-py3-none-any.whl'
+      // Build a minimal local wheel with only the standard library. Keep pip offline.
+      execFileSync(py, [
+        '-I',
+        '-c',
+        `import zipfile,sys
+with zipfile.ZipFile(sys.argv[1], 'w') as f:
+    d = 'feather_sample-1.0.dist-info/'
+    f.writestr('feather_sample/__init__.py', 'def forecast() -> str: return "sunny"')
+    f.writestr(d+'METADATA', 'Metadata-Version: 2.1\\nName: feather-sample\\nVersion: 1.0\\n')
+    f.writestr(d+'WHEEL','Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')
+    f.writestr(d+'RECORD',''.join(n+',,\\n' for n in f.namelist()+[d+'RECORD']))`,
+        join(dir, wheel),
+      ])
+      put(join(dir, 'requirements.txt'), '--no-index\n./' + wheel + '\n')
+      put(
+        join(dir, 'main.py'),
+        `import os, sys, subprocess, shutil
+from pathlib import Path
+from feather_sample import forecast
+env = Path(__file__).parent / '.venv'
+assert Path(sys.prefix) == env == Path(os.environ['VIRTUAL_ENV'])
+assert Path(shutil.which('pip')).parent == Path(sys.executable).parent
+child = subprocess.check_output(['python', '-c', 'import sys; print(sys.prefix)'], text=True)
+assert Path(child.strip()) == env
+print('child in .venv', forecast())
+`,
+      )
+      put(
+        join(dir, 'test_venv.py'),
+        `import unittest, sys, os
+from feather_sample import forecast
+class Env(unittest.TestCase):
+    def test_env(self):
+        self.assertEqual(sys.prefix, os.environ['VIRTUAL_ENV'])
+        self.assertEqual(forecast(), 'sunny')
+`,
+      )
+      const native = await connectDesktop(p, dir)
+      const action = (kind: string, pythonTrust: boolean) =>
+        native.request('python_action', { request: { kind, interpreter }, pythonTrust })
+      await expect(action('create', false)).rejects.toThrow(/trust/i)
+      expect(existsSync(env)).toBe(false)
+      await p.addInitScript(() =>
+        localStorage.setItem('feather.prefs', JSON.stringify({ autoSave: false })),
+      )
+      await p.goto('/')
+      await button(p, 'Python 解释器').click()
+      const dialog = p.getByRole('dialog')
+      const path = p.getByLabel('Python 可执行文件绝对路径')
+      await path.fill(interpreter)
+      await button(p, '创建并使用 .venv').click()
+      await expect(dialog.getByRole('status')).toContainText(bin, { timeout: 30000 })
+      await expect(p.getByLabel('已发现的解释器')).toHaveValue(bin)
+      expect(readFileSync(join(env, 'pyvenv.cfg'), 'utf8')).toContain(
+        'include-system-site-packages = false',
+      )
+      expect(readFileSync(join(env, '.gitignore'), 'utf8')).toContain('*')
+      await expect(action('create', true)).rejects.toThrow(/already/)
+      await expect(action('install', false)).rejects.toThrow(/trust/i)
+      const install = button(p, '将 requirements.txt 安装到 .venv')
+      await expect(install).toBeEnabled()
+      await p.locator('summary').first().click()
+      await expect(dialog).not.toContainText('feather-sample · 1.0')
+      await install.click()
+      await expect(dialog).toContainText('feather-sample · 1.0', { timeout: 20000 })
+      const site = execFileSync(
+        bin,
+        ['-I', '-c', 'import sysconfig; print(sysconfig.get_path("purelib"))'],
+        { encoding: 'utf8' },
+      ).trim()
+      put(
+        join(site, 'weatherkit-2.0.dist-info/METADATA'),
+        'Metadata-Version: 2.1\nName: weatherkit\nVersion: 2.0\n',
+      )
+      await button(p, '刷新依赖').click()
+      await expect(dialog).toContainText('weatherkit · 2.0')
+      await p.keyboard.press('Escape')
+      await expect(p.locator('.status')).toContainText('.venv')
+      await expect(p.getByRole('treeitem', { name: '.venv', exact: true })).toHaveCount(0)
+      await menu(p, '运行当前 Python 文件')
+      await expect(p.getByRole('log')).toContainText('child in .venv sunny')
+      await menu(p, '运行 unittest')
+      await expect(p.getByRole('log')).toContainText('OK')
+      await complete(p, 'import feather_sample\nfeather_sample.fore', 'forecast')
+      await menu(p, 'Python 语言设置')
+      renameSync(env, join(dir, 'old'))
+      await button(p, '重新扫描').click()
+      await expect(dialog.getByRole('alert')).toContainText('环境已变更')
+      await expect(dialog.getByRole('status')).toHaveCount(0)
+      await expect(path).toHaveValue(bin)
+      await expect(button(p, '信任并使用解释器')).toBeDisabled()
+      await button(p, '忘记已保存的路径').click()
+      await expect(path).not.toHaveValue(bin)
+      renameSync(join(dir, 'old'), env)
+      await path.fill(env)
+      await button(p, '信任并使用解释器').click()
+      await expect(dialog.getByRole('status')).toContainText(bin)
+      const cfg = join(env, 'pyvenv.cfg')
+      writeFileSync(cfg, readFileSync(cfg, 'utf8') + '\n')
+      await expect(
+        native.request('python_action', {
+          request: { kind: 'run', action: 'file', path: 'main.py', args: '', env: '', cwd: '' },
+        }),
+      ).rejects.toThrow(/changed/)
+      await p.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await expect(dialog.getByRole('status')).toHaveCount(0)
+      await expect(button(p, '信任并使用解释器')).toBeEnabled()
+    } finally {
+      await p.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('project environments isolate launches from the parent shell and keep package installs local', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'feather-parent-')))
+    const active = join(dir, 'backend', '.venv')
+    const parent = join(dir, 'other')
+    const scripts = process.platform === 'win32' ? 'Scripts' : 'bin'
+    const py = process.env.FEATHER_PYTHON ?? 'python3'
+    const native = nativeSession(dir, undefined, {
+      ...process.env,
+      VIRTUAL_ENV: parent,
+      CONDA_PREFIX: parent,
+      PYTHONPATH: parent,
+      PATH: join(parent, scripts) + delimiter + (process.env.PATH ?? ''),
+    })
+    try {
+      execFileSync(py, ['-m', 'venv', '--without-pip', active])
+      put(join(dir, 'backend/pyproject.toml'), '[project]\nname="backend"\n')
+      put(join(dir, 'requirements.txt'), '--no-index\n')
+      put(
+        join(dir, 'main.py'),
+        `import os, sys
+from pathlib import Path
+assert Path(sys.prefix) == Path(__file__).parent / 'backend' / '.venv'
+assert os.environ['VIRTUAL_ENV'] == sys.prefix
+assert 'CONDA_PREFIX' not in os.environ and 'PYTHONPATH' not in os.environ
+assert not any('other' in Path(p).parts for p in os.environ['PATH'].split(os.pathsep))
+print("isolated")
+`,
+      )
+      const request = <T>(kind: string, options: object = {}) =>
+        native.request<T>('python_action', { request: { kind, ...options } })
+      const scan = await request<{ candidates: { path: string }[] }>('probe', { folders: ['backend'] })
+      expect(scan.candidates[0].path).toBe(
+        join(active, scripts, process.platform === 'win32' ? 'python.exe' : 'python'),
+      )
+      await request('activate', { interpreter: active })
+      await expect(request('install')).rejects.toThrow(/local .venv/)
+      await expect(request('bootstrapPip')).rejects.toThrow(/local .venv/)
+      const launch = () =>
+        request<{ status: string; log: string[] }>('run', {
+          action: 'file',
+          path: 'main.py',
+          args: '',
+          cwd: '',
+          env: '',
+        })
+      expect(await launch()).toMatchObject({ status: 'success', log: ['isolated'] })
+      await request('close')
+      await expect(launch()).rejects.toThrow(/trust/)
+    } finally {
+      native.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('remember a nondefault venv, require new trust and guard dirty requirements', async ({
+    page: p,
+  }) => {
+    test.setTimeout(60000)
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'feather-choice-')))
+    const py = process.env.FEATHER_PYTHON ?? 'python3'
+    const manifest = join(dir, 'requirements.txt')
+    const original = '--no-index\nfeather-nonexistent-local-dependency==1\n'
+    try {
+      for (const name of ['.venv', 'venv']) {
+        execFileSync(py, ['-m', 'venv', ...(name === 'venv' ? ['--without-pip'] : []), join(dir, name)])
+      }
+      const bin = process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+      const other = join(dir, 'venv', bin)
+      put(join(dir, 'main.py'), 'print("test")')
+      put(manifest, original)
+      await connectDesktop(p, dir)
+      await p.addInitScript(() =>
+        localStorage.setItem('feather.prefs', JSON.stringify({ autoSave: false })),
+      )
+      await p.goto('/')
+      const dialog = p.getByRole('dialog')
+      const select = p.getByLabel('已发现的解释器')
+      await button(p, 'Python 解释器').click()
+      await select.selectOption(other)
+      await button(p, '信任并使用解释器').click()
+      await expect(dialog.getByRole('status')).toContainText(other)
+      await p.keyboard.press('Escape')
+      await p.reload()
+      await button(p, 'Python 解释器').click()
+      await expect(select).toHaveValue(other)
+      await expect(dialog.getByRole('status')).toHaveCount(0)
+      await button(p, '信任并使用 .venv').click()
+      await expect(dialog.getByRole('status')).toContainText(join(dir, '.venv', bin))
+      const install = button(p, '将 requirements.txt 安装到 .venv')
+      await install.click()
+      await expect(dialog.getByRole('alert')).toContainText('安装依赖失败')
+      await p.keyboard.press('Escape')
+      await p.getByRole('treeitem', { name: 'requirements.txt', exact: true }).click()
+      await replace(p, '--no-index\n# unsaved')
+      await tab(p, 'main.py').click()
+      await menu(p, 'Python 语言设置')
+      await install.click()
+      await expect(dialog.getByRole('alert')).toContainText('安装依赖前请先保存')
+      expect(readFileSync(manifest, 'utf8')).toBe(original)
+      await button(p, '断开解释器').click()
+      await expect(dialog.getByRole('status')).toHaveCount(0)
+      expect(existsSync(join(dir, '.venv', 'pyvenv.cfg'))).toBe(true)
+    } finally {
+      await p.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('venv, installed dependencies, source navigation, run configuration, traceback and tests', async ({
     page: p,
   }) => {
@@ -270,6 +512,10 @@ test.describe('native Python integration', () => {
       await button(p, '信任并使用解释器').click()
       await p.locator('summary').first().click()
       await expect(p.getByRole('dialog')).toContainText('weatherkit · 1.0')
+      await expect(button(p, '将 requirements.txt 安装到 .venv')).toHaveCount(0)
+      await button(p, '在 .venv 中启用 pip').click()
+      await expect(button(p, '将 requirements.txt 安装到 .venv')).toBeEnabled({ timeout: 30000 })
+      await expect(p.getByRole('dialog')).toContainText('pip · ')
       await p.keyboard.press('Escape')
       await expect(check(p)).toHaveAttribute('data-check', 'ready')
       const libraries = p.getByRole('treeitem', { name: '外部库' })

@@ -1,12 +1,21 @@
 import { invoke } from '@tauri-apps/api/core'
 import { tr } from '../i18n'
-import { family, type Location, type PythonEnvironment } from '../language/model'
+import { family, parent, fileName, type Location, type PythonEnvironment } from '../language/model'
 import type { LanguageClient } from '../language/client'
 import type { Workbench, Buffer } from './workbench'
 import type { Storage } from './storage'
 
 type Preferences = { interpreter: string; indent: number; format: boolean; args: string; cwd: string }
+type Operation = 'activate' | 'create' | 'install' | 'bootstrapPip' | 'refresh'
+type Discovery = {
+  candidates: { path: string; kind: 'venv' | 'conda' | 'python'; version: string | null }[]
+  project: { path: string; exists: boolean; linked: boolean; interpreter: string | null }
+  active: string | null
+  missing: boolean
+}
 type Interpreter = {
+  prefix: string
+  venv: boolean
   interpreter: string
   version: string
   roots: string[]
@@ -58,10 +67,16 @@ export class PythonSession {
   private snapshot?: PythonEnvironment
   private project: Storage
   settings: Preferences
-  candidates: string[] = []
+  private scan = 0
+  candidates: Discovery['candidates'] = []
+  projectVenv?: Discovery['project']
+  missing = false
   runtime?: Interpreter
   env = ''
-  busy = false
+  operation?: Operation
+  get busy() {
+    return this.operation !== undefined
+  }
   error = ''
   log: string[] = []
   status: Result['status'] | 'idle' | 'running' = 'idle'
@@ -86,10 +101,18 @@ export class PythonSession {
     return this.manifests.length > 0 || this.project.entries.some((e) => !e.folder && isPython(e.path))
   }
   get selected() {
-    return this.settings.interpreter || this.candidates[0] || ''
+    if (this.settings.interpreter) return this.settings.interpreter
+    if (this.projectVenv?.exists) return this.projectVenv.interpreter ?? ''
+    return this.candidates[0]?.path ?? ''
   }
   get label() {
-    return this.runtime ? 'Python ' + this.runtime.version : tr('py.interpreter')
+    const r = this.runtime
+    if (!r) return tr('py.interpreter')
+    const name = r.venv ? ' · ' + fileName(r.prefix.replaceAll('\\', '/')) : ''
+    return 'Python ' + r.version + name
+  }
+  get usingProjectVenv() {
+    return this.runtime?.venv && this.runtime.prefix === this.projectVenv?.path
   }
   private request<T>(request: object) {
     return invoke<T>('python_action', { id: this.project.nativeId, request })
@@ -105,33 +128,65 @@ export class PythonSession {
     this.wb.notify()
   }
   async discover() {
-    if (!this.native || this.disposed) return
+    if (!this.native || this.disposed || this.busy) return
+    const ticket = ++this.scan
+    const folders = new Set(this.manifests.map((e) => parent(e.path)).filter(Boolean))
     try {
-      this.candidates = await this.request<string[]>({ kind: 'probe' })
+      const data = await this.request<Discovery>({
+        kind: 'probe',
+        folders: [...folders],
+        preferred: this.settings.interpreter,
+      })
+      if (this.disposed || ticket !== this.scan) return
+      this.candidates = data.candidates
+      this.projectVenv = data.project
+      this.missing = data.missing
+      if (this.runtime && data.active !== this.runtime.interpreter) {
+        this.clear()
+        this.error = tr('py.stale')
+        this.wb.inspect(0)
+      }
     } catch (e) {
+      if (this.disposed || ticket !== this.scan) return
       this.error = String(e)
     }
     if (!this.disposed) this.wb.notify()
   }
-  async activate(interpreter: string) {
-    if (this.busy || this.disposed || this.status === 'running') return
-    this.busy = true
+  forget() {
+    this.missing = false
+    this.error = ''
+    this.configure({ interpreter: '' })
+    void this.discover()
+  }
+  async manage(kind: Operation, interpreter?: string) {
+    if (!this.native || this.busy || this.disposed || this.status === 'running') return false
+    this.scan++
+    this.operation = kind
     this.error = ''
     this.wb.notify()
     try {
-      const runtime = await this.request<Interpreter>({ kind: 'activate', interpreter })
-      if (this.disposed) return
+      if (
+        kind === 'install' &&
+        this.wb.tabs.some((b) => b.path === 'requirements.txt' && this.wb.needsSave(b))
+      )
+        throw Error(tr('py.saveRequirements'))
+      const runtime = await this.request<Interpreter>({ kind, interpreter })
+      if (this.disposed) return false
       this.clear()
       this.runtime = runtime
-      this.configure({ interpreter })
+      this.missing = false
+      this.configure({ interpreter: runtime.interpreter })
       await this.prepare()
+      return true
     } catch (e) {
       this.error = String(e)
+      return false
     } finally {
-      this.busy = false
+      this.operation = undefined
       if (!this.disposed) {
         this.wb.inspect(0)
         this.wb.notify()
+        void this.discover()
       }
     }
   }
@@ -145,7 +200,10 @@ export class PythonSession {
     this.wb.invalidateLibraries('python')
   }
   async deactivate() {
+    this.scan++
     this.clear()
+    this.error = ''
+    this.wb.inspect(0)
     this.wb.notify()
     try {
       await this.request({ kind: 'close' })
@@ -290,6 +348,7 @@ export class PythonSession {
     } catch (e) {
       this.status = 'failed'
       append([String(e)])
+      void this.discover()
     } finally {
       clearInterval(timer)
       if (!this.disposed) this.wb.notify()

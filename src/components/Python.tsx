@@ -11,12 +11,18 @@ import { Modal } from './Dialogs'
 
 export function PythonSettings({ wb, py }: { wb: Workbench; py: PythonSession }) {
   const [custom, setCustom] = useState<string>()
-  const { settings: s, runtime } = py
+  const { settings: s, runtime, projectVenv: venv } = py
   const interpreter = custom ?? py.selected
   const locked = py.busy || py.status === 'running'
   useEffect(() => {
-    if (py.native && !py.candidates.length) void py.discover()
+    void py.discover()
   }, [py])
+  const selectInterpreter = async (path: string, create = false) => {
+    if (await py.manage(create ? 'create' : 'activate', path.trim())) setCustom(undefined)
+  }
+  const unavailable = locked || !interpreter.trim() || (py.missing && interpreter === py.selected)
+  const projectPython = venv?.interpreter
+  const hasPip = runtime?.packages.some(([name]) => name.toLowerCase() === 'pip')
   return (
     <>
       <h3>{tr('py.settings')}</h3>
@@ -46,32 +52,49 @@ export function PythonSettings({ wb, py }: { wb: Workbench; py: PythonSession })
         <div className="python-settings">
           <select
             aria-label={tr('py.discovered')}
-            value={py.candidates.includes(interpreter) ? interpreter : ''}
+            disabled={locked}
+            value={py.candidates.some((c) => c.path === interpreter) ? interpreter : ''}
             onChange={(e) => setCustom(e.target.value)}
           >
             <option value="" disabled>
               {tr('py.discovered')}
             </option>
-            {py.candidates.map((p) => (
-              <option key={p} value={p}>
-                {p}
+            {py.candidates.map(({ path, kind, version }) => (
+              <option key={path} value={path} title={path}>
+                {projectPython === path
+                  ? tr('py.venv')
+                  : kind === 'venv'
+                    ? 'venv'
+                    : kind === 'conda'
+                      ? 'Conda'
+                      : 'Python'}{' '}
+                {version}
+                {projectPython !== path && ' · ' + path}
               </option>
             ))}
           </select>
           <input
             aria-label={tr('py.path')}
-            placeholder={tr('py.path')}
+            disabled={locked}
+            title={tr('py.pathOrFolder')}
+            placeholder={tr('py.pathOrFolder')}
             value={interpreter}
             onChange={(e) => setCustom(e.target.value)}
           />
           <div className="prefs-row">
-            <button
-              className="primary"
-              disabled={locked || !interpreter}
-              onClick={() => void py.activate(interpreter)}
-            >
-              {tr(py.busy ? 'libraries.loading' : 'py.activate')}
-            </button>
+            {runtime?.interpreter === interpreter ? (
+              <button disabled={locked} onClick={() => void py.manage('refresh')}>
+                {tr('py.refresh')}
+              </button>
+            ) : (
+              <button
+                className={venv?.exists ? 'primary' : undefined}
+                disabled={unavailable}
+                onClick={() => void selectInterpreter(interpreter)}
+              >
+                {tr('py.activate')}
+              </button>
+            )}
             {runtime && (
               <button disabled={locked} onClick={() => void py.deactivate()}>
                 {tr('py.disconnect')}
@@ -81,6 +104,34 @@ export function PythonSettings({ wb, py }: { wb: Workbench; py: PythonSession })
               {tr('py.scan')}
             </button>
           </div>
+          {py.missing && (
+            <div className="prefs-row">
+              <span className="error">{tr('py.missing')}</span>
+              <button
+                disabled={locked}
+                onClick={() => {
+                  py.forget()
+                  setCustom(undefined)
+                }}
+              >
+                {tr('py.forget')}
+              </button>
+            </div>
+          )}
+          {py.operation && (
+            <div className="prefs-row">
+              <small>
+                {tr(
+                  py.operation === 'install' || py.operation === 'bootstrapPip'
+                    ? 'py.installing'
+                    : py.operation === 'create'
+                      ? 'py.creating'
+                      : 'libraries.loading',
+                )}
+              </small>
+              <button onClick={() => py.stop()}>{tr('maven.stop')}</button>
+            </div>
+          )}
           {py.error && (
             <span className="error" role="alert">
               {py.error}
@@ -88,10 +139,72 @@ export function PythonSettings({ wb, py }: { wb: Workbench; py: PythonSession })
           )}
           {runtime ? (
             <span role="status">
-              Python {runtime.version} · {runtime.interpreter}
+              {py.label} · {runtime.interpreter}
             </span>
           ) : (
             <small>{tr('py.local')}</small>
+          )}
+          {venv && (
+            <section className="python-venv">
+              <strong title={venv.path}>{tr('py.venv')}</strong>
+              {!venv.exists && <small>{venv.path}</small>}
+              {!venv.exists ? (
+                <>
+                  <small>{tr('py.newVenv')}</small>
+                  <div className="prefs-row">
+                    <button
+                      className="primary"
+                      disabled={unavailable}
+                      onClick={() => void selectInterpreter(interpreter, true)}
+                    >
+                      {tr('py.create')}
+                    </button>
+                  </div>
+                </>
+              ) : !projectPython ? (
+                <span className="error">{tr('py.invalidVenv')}</span>
+              ) : py.usingProjectVenv ? (
+                <>
+                  <span>{tr('py.venvActive')}</span>
+                  {venv.linked && <small>{tr('py.linked')}</small>}
+                  {!venv.linked && !hasPip && (
+                    <div className="prefs-row">
+                      <small>{tr('py.noPip')}</small>
+                      <button disabled={locked} onClick={() => void py.manage('bootstrapPip')}>
+                        {tr('py.bootstrapPip')}
+                      </button>
+                    </div>
+                  )}
+                  {!venv.linked && hasPip && py.manifests.some((e) => e.path === 'requirements.txt') && (
+                    <div className="prefs-row">
+                      <button disabled={locked} onClick={() => void py.manage('install')}>
+                        {tr('py.install')}
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : interpreter === projectPython ? (
+                <small>{tr('py.venvFound')}</small>
+              ) : (
+                <div className="prefs-row">
+                  <button disabled={locked} onClick={() => void selectInterpreter(projectPython)}>
+                    {tr('py.useVenv')}
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+          {runtime && (
+            <details>
+              <summary>
+                {tr('py.packages')} ({runtime.packages.length})
+              </summary>
+              {runtime.packages.map(([name, version]) => (
+                <div key={name + version}>
+                  {name} · {version}
+                </div>
+              ))}
+            </details>
           )}
           <h4>{tr('go.ui.config')}</h4>
           <label>
@@ -118,18 +231,6 @@ export function PythonSettings({ wb, py }: { wb: Workbench; py: PythonSession })
               }}
             />
           </label>
-          {runtime && (
-            <details>
-              <summary>
-                {tr('py.packages')} ({runtime.packages.length})
-              </summary>
-              {runtime.packages.map(([name, version]) => (
-                <div key={name + version}>
-                  {name} · {version}
-                </div>
-              ))}
-            </details>
-          )}
         </div>
       ) : (
         <p>{tr('py.web')}</p>
@@ -160,6 +261,8 @@ function PythonEntries({ path, py, wb }: { path: string; py: PythonSession; wb: 
   const [error, fail] = useState('')
   useEffect(() => {
     let live = true
+    set(undefined)
+    fail('')
     py.children(path).then(
       (v) => {
         if (live) set(v)
@@ -171,7 +274,7 @@ function PythonEntries({ path, py, wb }: { path: string; py: PythonSession; wb: 
     return () => {
       live = false
     }
-  }, [path, py])
+  }, [path, py, py.runtime])
   if (error) return <div className="side-note error">{error}</div>
   if (!entries?.length)
     return <div className="side-note">{tr(entries ? 'libraries.empty' : 'libraries.loading')}</div>

@@ -16,10 +16,23 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[path = "python/environment.rs"]
+mod environment;
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Request {
-    Probe,
+    Probe {
+        #[serde(default)]
+        folders: Vec<String>,
+        preferred: Option<String>,
+    },
+    Create {
+        interpreter: String,
+    },
+    Refresh,
+    Install,
+    BootstrapPip,
     Activate {
         interpreter: String,
     },
@@ -53,77 +66,26 @@ struct State {
 #[derive(Default)]
 pub struct Service(Mutex<State>);
 
-fn discover(base: &Path) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    let mut add = |path: PathBuf| {
-        // Keep the original venv symlink. Canonicalizing it loses pyvenv.cfg.
-        if path.is_absolute() && path.is_file() && !paths.contains(&path) {
-            paths.push(path)
-        }
-    };
-    for name in [".venv", "venv", ".conda", "env"] {
-        let dir = base.join(name);
-        for suffix in [
-            "bin/python",
-            "bin/python3",
-            "Scripts/python.exe",
-            "python.exe",
-        ] {
-            add(dir.join(suffix))
-        }
-    }
-    for dir in ["VIRTUAL_ENV", "CONDA_PREFIX"]
-        .into_iter()
-        .filter_map(env::var_os)
-        .map(PathBuf::from)
-    {
-        for suffix in ["bin/python", "Scripts/python.exe", "python.exe"] {
-            add(dir.join(suffix))
-        }
-    }
-    if let Some(home) = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")) {
-        for name in ["miniconda3", "anaconda3", "miniforge3", ".conda"] {
-            let dir = PathBuf::from(&home).join(name);
-            let exe = if cfg!(windows) {
-                "python.exe"
-            } else {
-                "bin/python"
-            };
-            add(dir.join(exe));
-            if let Ok(entries) = fs::read_dir(dir.join("envs")) {
-                for entry in entries.flatten().take(128) {
-                    add(entry.path().join(exe))
-                }
-            }
-        }
-    }
-    let path = env::var_os("PATH").unwrap_or_default();
-    for dir in env::split_paths(&path)
-        .chain(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from))
-    {
-        for exe in ["python3", "python", "python.exe"] {
-            add(dir.join(exe))
-        }
-    }
-    paths
-}
-
 const PROBE: &str = r#"
 import json, sys, sysconfig, os
 from importlib import metadata
 stdlib = sysconfig.get_path("stdlib")
 sites = [p for p in sys.path if p and os.path.isdir(p) and p.endswith(("site-packages","dist-packages"))]
 packages = sorted({(d.metadata.get("Name") or "?", d.version or "?") for d in metadata.distributions()})
-print(json.dumps({"version":"%d.%d" % sys.version_info[:2],"stdlib":stdlib,"sites":sites,"packages":packages}))
+print(json.dumps({"version":"%d.%d" % sys.version_info[:2],"prefix":sys.prefix, "venv":sys.prefix!=sys.base_prefix or hasattr(sys,"real_prefix"),"stdlib":stdlib,"sites":sites,"packages":packages}))
 "#;
 #[derive(Deserialize)]
 struct Info {
+    prefix: PathBuf,
+    venv: bool,
     version: String,
     stdlib: PathBuf,
     sites: Vec<PathBuf>,
     packages: Vec<(String, String)>,
 }
 struct Runtime {
+    identity: environment::Identity,
+    venv: Option<PathBuf>,
     exe: PathBuf,
     roots: Vec<PathBuf>,
 }
@@ -178,10 +140,17 @@ fn read(path: &Path) -> Result<String, String> {
         .replace('\r', "\n"))
 }
 impl Runtime {
-    fn start(exe: PathBuf, job: &Job) -> Result<(Self, Value), String> {
+    fn start(
+        exe: PathBuf,
+        identity: environment::Identity,
+        job: &Job,
+    ) -> Result<(Self, Value), String> {
+        if environment::Identity::read(&exe).as_ref() != Some(&identity) {
+            return Err(tr("py.stale").into());
+        }
         let result = job
             .output(
-                Command::new(&exe)
+                environment::command(&exe, None)?
                     .current_dir(env::temp_dir())
                     .args(["-I", "-B", "-c", PROBE]),
                 Some(&[]),
@@ -192,6 +161,16 @@ impl Runtime {
         }
         let info: Info =
             serde_json::from_slice(&result.stdout).map_err(|_| tr("py.probeFailed"))?;
+        if environment::Identity::read(&exe).as_ref() != Some(&identity) {
+            return Err(tr("py.stale").into());
+        }
+        if let Some(dir) =
+            environment::prefix(&exe).filter(|p| p.join(environment::CONFIG).is_file())
+        {
+            if !info.venv || dir.canonicalize().ok() != info.prefix.canonicalize().ok() {
+                return Err(tr("py.invalidVenv").into());
+            }
+        }
         let mut roots = vec![info
             .stdlib
             .canonicalize()
@@ -212,8 +191,20 @@ impl Runtime {
             }
             roots.push(site);
         }
-        let data = json!({"interpreter":exe,"version":info.version,"roots":roots,"modules":modules,"packages":info.packages});
-        Ok((Self { exe, roots }, data))
+        let data = json!({
+            "interpreter":exe, "version":info.version, "prefix":info.prefix, "venv":info.venv,
+            "roots":roots,"modules":modules,"packages":info.packages
+        });
+        let venv = info.venv.then_some(info.prefix);
+        Ok((
+            Self {
+                exe,
+                roots,
+                identity,
+                venv,
+            },
+            data,
+        ))
     }
 
     // The frontend can only address Python files under roots reported by the
@@ -302,7 +293,7 @@ impl Runtime {
         if !dir.is_dir() {
             return Err(tr("file.invalidPath").into());
         }
-        let mut cmd = Command::new(&self.exe);
+        let mut cmd = environment::command(&self.exe, self.venv.as_deref())?;
         cmd.current_dir(dir).args(["-B", "-u"]);
         match action {
             "file" if path.ends_with(".py") || path.ends_with(".pyw") => {
@@ -353,13 +344,12 @@ impl Service {
         request: Request,
         confirm: impl FnOnce(&Path) -> bool,
     ) -> Result<Value, String> {
-        let base = root.directory()?;
+        root.directory()?;
         let mut state = self.0.lock().unwrap();
         if state.id != root.id {
             return Err(tr("project.changed").into());
         }
         match request {
-            Request::Probe => return Ok(json!(discover(base))),
             Request::Logs => {
                 return Ok(json!(state
                     .job
@@ -378,30 +368,90 @@ impl Service {
             }
             _ => (),
         }
+        let stale = state
+            .runtime
+            .as_ref()
+            .is_some_and(|r| environment::Identity::read(&r.exe).as_ref() != Some(&r.identity));
+        if stale {
+            state.runtime = None;
+        }
+        if let Request::Probe { folders, preferred } = request {
+            let active = state.runtime.as_ref().map(|r| r.exe.clone());
+            drop(state);
+            let mut result = environment::discover(root, folders, preferred)?;
+            result["active"] = json!(active);
+            return Ok(result);
+        }
         let runtime = state.runtime.clone();
-        if let Request::Activate { interpreter } = request {
-            let exe = PathBuf::from(interpreter);
-            if !exe.is_absolute() || !exe.is_file() {
-                return Err(tr("py.probeFailed").into());
+        if stale && !matches!(request, Request::Activate { .. } | Request::Create { .. }) {
+            return Err(tr("py.stale").into());
+        }
+        let target = match &request {
+            Request::Activate { interpreter } | Request::Create { interpreter } => {
+                if matches!(request, Request::Create { .. })
+                    && root.directory()?.join(".venv").symlink_metadata().is_ok()
+                {
+                    return Err(tr("py.venvExists").into());
+                }
+                Some(environment::interpreter(interpreter.into())?)
             }
+            Request::Refresh | Request::Install | Request::BootstrapPip => {
+                Some(runtime.as_ref().ok_or(tr("py.untrusted"))?.exe.clone())
+            }
+            _ => None,
+        };
+        if let Some(exe) = target {
             if state.job.is_some() {
                 return Err(tr("py.busy").into());
             }
             let job = Arc::new(Job::default());
             state.job = Some(job.clone());
             drop(state);
-            let result = if confirm(&exe) && !job.stopped() {
-                Runtime::start(exe, &job)
-            } else {
-                Err(tr("py.untrusted").into())
-            };
+            let result = (|| {
+                let mut identity = environment::Identity::read(&exe).ok_or(tr("py.stale"))?;
+                let mut exe = exe;
+                let previous = runtime.as_deref();
+                if matches!(
+                    request,
+                    Request::Refresh | Request::Install | Request::BootstrapPip
+                ) && previous.map(|r| &r.identity) != Some(&identity)
+                {
+                    return Err(tr("py.stale").into());
+                }
+                if !matches!(request, Request::Refresh) && !confirm(&exe) {
+                    return Err(tr("py.untrusted").into());
+                }
+                if job.stopped() {
+                    return Err(tr("maven.cancelled").into());
+                }
+                if environment::Identity::read(&exe).as_ref() != Some(&identity) {
+                    return Err(tr("py.stale").into());
+                }
+                match request {
+                    Request::Create { .. } => {
+                        exe = environment::create(root, &exe, &job)?;
+                        identity = environment::Identity::read(&exe).ok_or(tr("py.stale"))?;
+                    }
+                    Request::Install | Request::BootstrapPip => {
+                        let venv =
+                            environment::project_venv(root, previous.ok_or(tr("py.untrusted"))?)?;
+                        if matches!(request, Request::Install) {
+                            environment::install(root, &exe, &venv, &job)?;
+                        } else if !environment::ensure_pip(&exe, &venv, &job)? {
+                            return Err(tr("py.pipFailed").into());
+                        }
+                    }
+                    _ => (),
+                }
+                Runtime::start(exe, identity, &job)
+            })();
             let mut state = self.0.lock().unwrap();
             if state.id != root.id {
                 return Err(tr("project.changed").into());
             }
             state.job = None;
             if job.stopped() {
-                return Err(tr("py.untrusted").into());
+                return Err(tr("maven.cancelled").into());
             }
             let (runtime, data) = result?;
             state.runtime = Some(Arc::new(runtime));
@@ -464,18 +514,43 @@ mod tests {
         let root = Root::new(folder.path().into(), false).unwrap();
         let base = root.directory().unwrap();
         for name in [".venv", "venv", ".conda"] {
-            let bin = base.join(name).join("bin");
+            let bin = base
+                .join(name)
+                .join(if cfg!(windows) { "Scripts" } else { "bin" });
             fs::create_dir_all(&bin).unwrap();
-            fs::write(bin.join("python"), "not executable").unwrap();
+            fs::write(
+                bin.join(if cfg!(windows) {
+                    "python.exe"
+                } else {
+                    "python"
+                }),
+                "not executable",
+            )
+            .unwrap();
+            fs::write(bin.join("python3"), "not executable").unwrap();
+            if name != ".conda" {
+                fs::write(base.join(name).join("pyvenv.cfg"), "version = 3.12.1").unwrap();
+            }
         }
         let service = Service::default();
         service.reset(root.id);
-        let paths = service.action(&root, Request::Probe, |_| panic!()).unwrap();
-        assert_eq!(paths[0], json!(base.join(".venv/bin/python")));
-        assert_eq!(paths[1], json!(base.join("venv/bin/python")));
-        assert_eq!(paths[2], json!(base.join(".conda/bin/python")));
+        let probe = || Request::Probe {
+            folders: vec![],
+            preferred: None,
+        };
+        let data = service.action(&root, probe(), |_| panic!()).unwrap();
+        let paths = &data["candidates"];
+        let bin = if cfg!(windows) {
+            "Scripts/python.exe"
+        } else {
+            "bin/python"
+        };
+        assert_eq!(paths[0]["path"], json!(base.join(".venv").join(bin)));
+        assert_eq!(paths[0]["version"], "3.12.1");
+        assert_eq!(paths[1]["path"], json!(base.join("venv").join(bin)));
+        assert_eq!(paths[2]["kind"], "conda");
         let activate = || Request::Activate {
-            interpreter: paths[0].as_str().unwrap().to_owned(),
+            interpreter: paths[0]["path"].as_str().unwrap().to_owned(),
         };
         assert_eq!(
             service.action(&root, activate(), |_| false).unwrap_err(),
@@ -490,7 +565,7 @@ mod tests {
                 true
             })
             .is_err());
-        assert!(service.action(&root, Request::Probe, |_| panic!()).is_err());
+        assert!(service.action(&root, probe(), |_| panic!()).is_err());
     }
 
     #[test]
@@ -507,7 +582,9 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(base.join("other.py"), package.join("linked.py")).unwrap();
         let runtime = Runtime {
-            exe: PathBuf::from("python"),
+            exe: env::current_exe().unwrap(),
+            identity: environment::Identity::read(&env::current_exe().unwrap()).unwrap(),
+            venv: None,
             roots: vec![base, site],
         };
         for bad in [
@@ -536,7 +613,9 @@ mod tests {
         root.mkdir("sub").unwrap();
         root.save("main.py", None, "print('hello')").unwrap();
         let runtime = Runtime {
-            exe: "python".into(),
+            exe: env::current_exe().unwrap(),
+            identity: environment::Identity::read(&env::current_exe().unwrap()).unwrap(),
+            venv: None,
             roots: vec![],
         };
         let (cmd, filter) = runtime

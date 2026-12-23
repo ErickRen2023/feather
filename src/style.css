@@ -1265,8 +1265,28 @@ form.python-settings {
   border: 1px solid var(--border);
   border-radius: 5px;
 }
+.python-settings .prefs-row {
+  flex-wrap: wrap;
+}
+.python-venv {
+  display: grid;
+  gap: 6px;
+  border-left: 2px solid var(--accent);
+  padding: 6px 12px;
+}
+.python-venv small {
+  color: var(--muted);
+  line-height: 1.5;
+}
 .python-settings .prefs-row > button {
   padding: 5px 10px;
+}
+.python-settings .prefs-row .primary {
+  color: #fff;
+  background: var(--primary);
+}
+.python-settings .prefs-row .primary:hover:not(:disabled) {
+  filter: brightness(1.12);
 }
 .python-settings summary {
   cursor: pointer;
