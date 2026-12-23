@@ -1,0 +1,42 @@
+#!/bin/sh
+# macOS launcher. Resolve the installed link, not the caller's working directory.
+set -eu
+
+usage() {
+    printf '%s\n' 'Usage: feather [--] [file-or-directory]' 'Examples: feather .     feather "src/main.py"'
+}
+
+case "${1-}" in
+    -h|--help) usage; exit 0 ;;
+    --) shift; if [ "$#" -eq 0 ]; then usage >&2; exit 2; fi ;;
+    -*) usage >&2; exit 2 ;;
+esac
+if [ "$#" -gt 1 ]; then
+    usage >&2
+    exit 2
+fi
+
+launcher=$0
+if [ -L "$launcher" ]; then
+    launcher=$(/usr/bin/readlink "$launcher")
+fi
+app=${launcher%/Contents/Resources/feather-cli/feather}
+if [ "$app" = "$launcher" ] || [ ! -x "$app/Contents/MacOS/feather" ]; then
+    printf '%s\n' 'feather: Open Feather.app again to repair the terminal command.' >&2
+    exit 1
+fi
+if [ "$#" -eq 0 ]; then
+    exec /usr/bin/open "$app"
+fi
+if [ ! -d "$1" ] && [ ! -f "$1" ]; then
+    printf 'feather: Not a file or directory: %s\n' "$1" >&2
+    exit 1
+fi
+
+# Launch Services does not preserve the caller's working directory. A new
+# process also ensures --args is delivered when another project is open.
+case "$1" in
+    /*) target=$1 ;;
+    *) target=$PWD/$1 ;;
+esac
+exec /usr/bin/open -n "$app" --args "$target"

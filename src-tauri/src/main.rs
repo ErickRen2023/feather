@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use crate::i18n::tr;
 
+#[cfg(target_os = "macos")]
+mod cli;
 mod download;
 mod git;
 mod go;
@@ -411,15 +413,23 @@ fn main() {
             }
         });
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(menu::build).on_menu_event(|app, event| {
-        if event.id().as_ref() == "quit" {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.close();
+    let builder = builder
+        .setup(|app| {
+            cli::register(app.handle(), false);
+            Ok(())
+        })
+        .menu(menu::build)
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == "cli" {
+                cli::register(app, true);
+            } else if event.id().as_ref() == "quit" {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.close();
+                }
+            } else {
+                let _ = app.emit("feather-action", event.id().as_ref());
             }
-        } else {
-            let _ = app.emit("feather-action", event.id().as_ref());
-        }
-    });
+        });
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())

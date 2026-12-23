@@ -51,11 +51,23 @@ Feather 在本机索引项目，提供代码补全、定义和引用跳转、分
 
 状态栏会显示保存进度。遇到磁盘文件已被外部修改、只读或写入失败时，编辑内容会留在标签页中，该文件的自动保存暂停。解决问题后点击状态栏重试或按 ⌘S。存在外部修改时，可在「快捷键」为「导出当前文件」设置组合键，用它导出副本，再重新打开磁盘文件进行比对。
 
-在 Feather 源码仓库根目录运行以下命令，可以用已安装的应用打开磁盘上的示例。此时保存会直接修改项目文件。
+## 从终端打开文件或目录
+
+使用含命令行功能的 macOS 测试包时，解压后把 `Feather.app` 拖到「应用程序」，启动一次，再打开一个新终端。首次启动会为当前用户注册 `feather`，无需管理员权限。已发布的 beta-0.0.2 尚未包含这个功能。
 
 ```sh
-open -n /Applications/Feather.app --args "$PWD/examples/nimbus"
+feather .                         # 当前目录
+feather examples/nimbus           # 相对路径
+feather "$HOME/Projects/My App/main.py"
+feather -- -notes.txt             # 名称以短横线开头
+feather --help
 ```
+
+每次指定一个已存在的文件或目录。Feather 会在新窗口中打开它，保留其他窗口。直接运行 `feather` 会启动或激活应用。对磁盘文件的修改遵循自动保存设置。
+
+命令位于 `~/.local/bin/feather`，链接到应用包内的启动脚本。若应用启动时的 `PATH` 缺少这个目录，Feather 会在 zsh 的 `.zshrc`、bash 的登录配置、sh 的 `.profile` 或 fish 的 `conf.d/feather.fish` 中加入带有 `# Feather CLI (dev.feather.ide)` 标记的配置。已有同名命令会保留。其他 Shell 可自行将 `~/.local/bin` 加入 `PATH`。
+
+移动应用后请再次启动。若终端仍找不到命令，选择「Feather → 安装或修复 feather 命令…」查看安装位置或冲突提示。卸载应用后，确认 `~/.local/bin/feather` 指向 Feather 应用包再移除该链接。若无需此目录，也可删除上述带标记的 PATH 配置段。
 
 ## 文件结构与长文件
 

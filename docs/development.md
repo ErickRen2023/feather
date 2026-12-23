@@ -73,7 +73,7 @@ FEATHER_MAVEN_IT=1 npm run test:e2e -- tests/maven.spec.ts
 - [评论工作流](../.github/workflows/pr-macos-comment.yml)通过 [workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) 接收构建状态。它只运行默认分支上的脚本，根据 GitHub 元数据核对 PR、分支和提交。机器人会更新同一条评论，成功后显示下载链接、提交号和过期时间，失败时显示构建记录。构建任务仅有仓库读取权限，评论任务不会下载或执行 PR 的程序。
 - 登录有仓库读取权限的 GitHub 账号，点击 PR 评论或构建摘要里的链接即可下载 ZIP。默认保留 14 天，实际期限以仓库设置和评论为准。过期后可在 Actions 重新运行该次构建。[制品上传步骤](https://github.com/actions/upload-artifact#usage)直接保存现有 ZIP，解压一次即可得到 `Feather.app`。测试版使用临时签名，未做 Apple 公证，仅运行可信来源的测试包。
 
-在本机复现[通用版构建](https://v2.tauri.app/reference/cli/#build)可使用下面的命令。需要 macOS、Xcode 命令行工具、Node.js 24 和 Rust stable。打包脚本会解压并检查两种架构、可执行权限和签名，输出到 `release/Feather-macOS-universal.zip`。
+在本机复现[通用版构建](https://v2.tauri.app/reference/cli/#build)可使用下面的命令。需要 macOS、Xcode 命令行工具、Node.js 24 和 Rust stable。打包脚本会解压并检查两种架构、主程序与终端启动脚本的可执行权限、`feather --help` 和签名，输出到 `release/Feather-macOS-universal.zip`。
 
 ```sh
 rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
@@ -82,3 +82,5 @@ npm test
 node --test .github/scripts/pr-comment.test.cjs
 npm run package:macos
 ```
+
+[终端命令](guide.md#从终端打开文件或目录)由 `src-tauri/tauri.macos.conf.json` 将 `src-tauri/cli/feather` 打包到 `Contents/Resources/feather-cli/feather`。原生注册逻辑只在应用包中运行，跳过开发二进制和 macOS 随机隔离路径。运行 `cargo test --manifest-path src-tauri/Cargo.toml cli::tests` 可在临时用户目录中验证注册、应用移动、同名保护、配置文件和参数传递。测试只替换启动脚本对 `/usr/bin/open` 的调用。

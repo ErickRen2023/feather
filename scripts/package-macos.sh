@@ -15,6 +15,9 @@ ditto -c -k --keepParent "$app" "$temp/Feather.zip"
 ditto -x -k "$temp/Feather.zip" "$temp/check"
 bundle="$temp/check/Feather.app"
 test -x "$bundle/Contents/MacOS/feather"
+launcher="$bundle/Contents/Resources/feather-cli/feather"
+test -x "$launcher"
+"$launcher" --help | grep -q 'feather .*file-or-directory'
 lipo "$bundle/Contents/MacOS/feather" -verify_arch arm64 x86_64
 codesign --verify --deep --strict --all-architectures "$bundle"
 

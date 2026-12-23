@@ -1,4 +1,7 @@
 {
+  "bundle": {
+    "resources": { "cli/feather": "feather-cli/feather" }
+  },
   "app": {
     "windows": [
       {
