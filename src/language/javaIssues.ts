@@ -1,5 +1,5 @@
 import type { SyntaxNodeRef } from '@lezer/common'
-import type { JavaProblem } from './model'
+import type { LocalProblem } from './model'
 
 // Offline fallback for the browser and desktops without a JDK. Only diagnose
 // literal initializers with a known destination, never infer an expression's type.
@@ -12,7 +12,7 @@ const literals: Record<string, string> = {
   null: 'null',
 }
 
-export function javaIssue(ref: SyntaxNodeRef, text: string): JavaProblem | undefined {
+export function javaIssue(ref: SyntaxNodeRef, text: string): LocalProblem | undefined {
   if (ref.type.isError) {
     const from = Math.min(ref.from, Math.max(0, text.length - 1))
     return {

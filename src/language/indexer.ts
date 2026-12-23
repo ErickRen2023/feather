@@ -3,7 +3,7 @@ import { javaIssue } from './javaIssues'
 import {
   family,
   fileName,
-  type JavaProblem,
+  type LocalProblem,
   type Location,
   type Suggestion,
   type SymbolInfo,
@@ -11,13 +11,13 @@ import {
 import { parserFor } from './parsers'
 
 const scopeKinds =
-  /^(Block|Body|ClassBody|InterfaceBody|CompoundStatement|FieldDeclarationList|FunctionDefinition|FunctionItem|MethodDeclaration|FunctionDeclaration|MethodDecl|FuncDecl|MethodDefinition|LambdaExpression|ArrowFunction|StructBody|ObjectType)$/
+  /^(Block|Body|ClassBody|InterfaceBody|CompoundStatement|DeclarationList|FieldDeclarationList|FunctionDefinition|FunctionItem|MethodDeclaration|FunctionDeclaration|MethodDecl|FuncDecl|MethodDefinition|LambdaExpression|ArrowFunction|StructBody|ObjectType)$/
 const classKinds =
   /^(ClassDeclaration|ClassDefinition|ClassSpecifier|StructItem|StructSpecifier|ImplItem|TraitItem|EnumDeclaration|RecordDeclaration|InterfaceDeclaration|TypeSpec)$/
 const idKinds =
   /^(VariableName|VariableDefinition|PropertyName|PropertyDefinition|Identifier|FieldIdentifier|TypeIdentifier|Definition|TypeName|TypeDefinition|FieldName|DefName|BoundIdentifier|ScopeIdentifier)$/
 type Token = { name: string; from: number; to: number; declaration?: boolean }
-export type Indexed = { symbols: SymbolInfo[]; tokens: Token[]; issues?: JavaProblem[] }
+export type Indexed = { symbols: SymbolInfo[]; tokens: Token[]; issues?: LocalProblem[] }
 const keywords: Record<string, string> = {
   py: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None not or pass raise return True try while with yield print len range enumerate int float list dict set tuple str zip sum min max sorted isinstance open input',
   java: 'abstract boolean break case catch char class public private protected static final void int float long double String new return throws extends super implements null if else for while switch this try true false System Override interface import package',
@@ -34,12 +34,19 @@ const builtinMembers: Record<string, Record<string, string>> = {
     os: 'path getcwd getenv listdir',
   },
   java: {
+    ArrayList:
+      'add addAll clear contains get indexOf isEmpty iterator remove set size sort stream toArray',
+    List: 'add addAll clear contains get indexOf isEmpty iterator remove set size sort stream toArray',
     System: 'out err in exit currentTimeMillis nanoTime',
     out: 'print println printf flush',
     String:
       'charAt contains isEmpty length replace split substring toLowerCase toUpperCase trim valueOf equals',
   },
-  go: { fmt: 'Print Println Printf Errorf Sprintf Scan' },
+  go: {
+    strings:
+      'Contains Cut EqualFold HasPrefix HasSuffix Index Join NewReader ReplaceAll Split ToLower ToUpper TrimSpace',
+    fmt: 'Print Println Printf Errorf Sprintf Scan',
+  },
   rs: { String: 'new from len push_str', Vec: 'new with_capacity push pop len' },
   cpp: { std: 'cout cin endl string vector map sort move unique_ptr' },
 }
@@ -172,11 +179,25 @@ export function indexText(path: string, text: string): Indexed {
     })
     return { symbols, tokens }
   }
-  const issues: JavaProblem[] = []
+  const issues: LocalProblem[] = []
   const fields = new Map<SymbolInfo, string>()
   let importEnd = 0
   parser.parse(text).iterate({
     enter(ref) {
+      if ((lang === 'cpp' || lang === 'rs') && issues.length < 100) {
+        if (ref.type.isError) {
+          const from = Math.min(ref.from, Math.max(0, text.length - 1))
+          issues.push({
+            from,
+            to: Math.min(text.length, Math.max(from + 1, ref.to)),
+            code: 'syntax.invalid',
+            severity: 'error',
+          })
+        } else if (lang === 'rs' && ref.name === 'LetDeclaration') {
+          const issue = rustLiteral(ref.node, text)
+          if (issue) issues.push(issue)
+        }
+      }
       if (lang === 'java' && issues.length < 100) {
         const issue = javaIssue(ref, text)
         if (issue) issues.push(issue)
@@ -285,12 +306,17 @@ function receiverType(source: string, language: string, receiver: string) {
   if (!/^\w+$/.test(receiver)) return receiver
   const lines = source.slice(-16000).split('\n').reverse()
   const assign = new RegExp('\\b' + receiver + '\\s*(?::\\s*(\\w+))?\\s*=\\s*(.+)')
-  const typed = new RegExp('\\b(\\w+)\\s+' + receiver + '\\s*(?:[=,;)]|$)')
+  const typed = new RegExp('\\b(\\w+)(?:<[^;={}]+>)?\\s+[*&]?\\s*' + receiver + '\\s*(?:[=,;){]|$)')
+  const rust = new RegExp('\\b' + receiver + '\\s*:\\s*(?:&\\s*)?(?:mut\\s+)?([A-Z]\\w*)')
   for (const line of lines) {
     if (!line.includes(receiver)) continue
     if (language === 'java' || language === 'cpp') {
       const name = line.match(typed)?.[1]
       if (name && !['return', 'new', 'auto', 'var'].includes(name)) return name
+    }
+    if (language === 'rs') {
+      const name = rust.exec(line)?.[1]
+      if (name) return name
     }
     const match = assign.exec(line)
     if (!match) continue
@@ -301,10 +327,42 @@ function receiverType(source: string, language: string, receiver: string) {
       if (value.startsWith('{')) return 'dict'
       if (/^["']/.test(value)) return 'str'
     }
-    const cls = value.match(/^(?:new\s+)?([A-Z]\w*)\s*[(\{]/)?.[1]
+    const cls = value.match(/^(?:new\s+)?([A-Z]\w*)\s*(?:[({;]|::)/)?.[1]
     if (cls) return cls
   }
   return receiver
+}
+
+// Restrict offline Rust checks to a single primitive literal with an explicit
+// type. Expressions, aliases and conversions need a compiler.
+function rustLiteral(node: SyntaxNode, text: string): LocalProblem | undefined {
+  const type = node.getChild(':')?.nextSibling
+  const value = node.getChild('=')?.nextSibling
+  if (type?.name !== 'TypeIdentifier' || !value || value.nextSibling?.name !== ';') return
+  const expected = text.slice(type.from, type.to)
+  const required = /^[iu](8|16|32|64|128|size)$/.test(expected)
+    ? 'Integer'
+    : /^f(32|64)$/.test(expected)
+      ? 'Float'
+      : expected === 'bool'
+        ? 'Boolean'
+        : expected === 'char'
+          ? 'Char'
+          : undefined
+  if (
+    !required ||
+    required === value.name ||
+    !['Integer', 'Boolean', 'String', 'Char', 'Float'].includes(value.name)
+  )
+    return
+  return {
+    code: 'java.incompatible',
+    actual: value.name === 'String' ? '&str' : value.name,
+    expected,
+    from: value.from,
+    to: value.to,
+    severity: 'error',
+  }
 }
 
 export class ProjectIndex {
@@ -326,14 +384,24 @@ export class ProjectIndex {
   token(path: string, pos: number) {
     return this.get(path).tokens.find((t) => t.from <= pos && pos <= t.to)
   }
+  private owner(path: string, pos: number, receiver: string) {
+    const before = this.contents.get(path)?.slice(0, pos) ?? ''
+    if (['self', 'this', 'Self'].includes(receiver)) {
+      const method = this.get(path).symbols.find(
+        (s) => s.kind === 'function' && s.owner && s.from <= pos && (s.bodyEnd ?? 0) >= pos,
+      )
+      if (method?.owner) return method.owner
+    }
+    return receiverType(before, family(path), receiver)
+  }
   definitions(path: string, pos: number): SymbolInfo[] {
     const token = this.token(path, pos)
     if (!token) return []
     const text = this.contents.get(path) ?? ''
     const receiver = text
       .slice(Math.max(0, token.from - 100), token.from)
-      .match(/(\w+)(?:\.|::|->)$/)?.[1]
-    const className = receiver && receiverType(text.slice(0, token.from), family(path), receiver)
+      .match(/(\w+)(?:\(\)|\{\})?(?:\.|::|->)$/)?.[1]
+    const className = receiver && this.owner(path, token.from, receiver)
     const result: { symbol: SymbolInfo; score: number }[] = []
     for (const file of this.related(path))
       for (const s of file.symbols) {
@@ -352,18 +420,27 @@ export class ProjectIndex {
     const best = result.sort((a, b) => b.score - a.score)[0]?.score
     return result.filter((r) => r.score === best).map((r) => r.symbol)
   }
-  references(path: string, pos: number): Location[] {
+  highlight(path: string, pos: number): Location[] {
+    const defs = this.definitions(path, pos)
+    if (defs.length !== 1) return []
+    return [...defs.filter((s) => s.path === path), ...this.references(path, pos, true)]
+  }
+  references(path: string, pos: number, localOnly = false): Location[] {
     const token = this.token(path, pos)
     if (!token) return []
     const results: Location[] = []
     const defs = this.definitions(path, pos)
     const scope = defs.length === 1 && !defs[0].owner ? defs[0].scope : undefined
     for (const file of this.contents.keys()) {
-      if (scope && file !== path) continue
+      if ((localOnly || scope) && file !== path) continue
       if (family(file) !== family(path)) continue
       for (const t of this.get(file).tokens)
         if (t.name === token.name && !t.declaration) {
           if (scope && (t.from < scope[0] || t.to > scope[1])) continue
+          if (defs.length === 1 && defs[0].owner && ['cpp', 'rs', 'java', 'py'].includes(family(file))) {
+            const matches = this.definitions(file, t.from)
+            if (matches.length !== 1 || matches[0].owner !== defs[0].owner) continue
+          }
           results.push({ path: file, from: t.from, to: t.to })
           if (results.length === 500) return results
         }
@@ -380,7 +457,7 @@ export class ProjectIndex {
       if (!options.has(label) && label.toLowerCase().startsWith(prefix))
         options.set(label, { label, type, detail, boost })
     }
-    const tag = member && receiverType(before, lang, member)
+    const tag = member && this.owner(path, pos, member)
     const methods = tag ? builtinMembers[lang]?.[tag] : undefined
     if (methods) {
       for (const method of methods.split(' ')) add(method, 'method', tag, 6)

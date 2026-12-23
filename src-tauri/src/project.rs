@@ -21,8 +21,12 @@ const IGNORED: &[&str] = &[
     "target",
     ".next",
     ".venv",
+    ".conda",
     "venv",
     "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".mypy_cache",
     ".gradle",
     ".idea",
     "dist",
@@ -178,6 +182,12 @@ impl Root {
                     continue;
                 }
                 let path = child.path();
+                if meta.is_dir()
+                    && child.file_name() == "env"
+                    && (path.join("pyvenv.cfg").is_file() || path.join("conda-meta").is_dir())
+                {
+                    continue;
+                }
                 let Some(relative) = path.strip_prefix(&self.path).ok().and_then(|p| p.to_str())
                 else {
                     continue;
@@ -190,6 +200,60 @@ impl Root {
             }
         }
         Ok(false)
+    }
+
+    // Only walk declaration trees of packages imported by project sources.
+    // Never invoke npm or execute a module to discover its types.
+    pub fn script_types(
+        &self,
+        packages: Vec<String>,
+    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+        self.directory()?;
+        let mut files = std::collections::BTreeMap::new();
+        let mut count = 0;
+        let mut bytes = 0;
+        for package in packages.into_iter().take(120) {
+            let mut pending = vec![format!("node_modules/{package}")];
+            while let Some(dir) = pending.pop() {
+                let Ok(base) = self.resolve(&dir) else {
+                    continue;
+                };
+                let Ok(entries) = fs::read_dir(base) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    count += 1;
+                    if count > 5000 || bytes > 8_000_000 {
+                        return Ok(files);
+                    }
+                    let Ok(kind) = entry.file_type() else {
+                        continue;
+                    };
+                    let Ok(name) = entry.file_name().into_string() else {
+                        continue;
+                    };
+                    if name.starts_with('.') || name == "node_modules" {
+                        continue;
+                    }
+                    let path = format!("{dir}/{name}");
+                    if kind.is_dir() && path.matches('/').count() < 15 {
+                        pending.push(path)
+                    } else if kind.is_file()
+                        && (name == "package.json"
+                            || [".d.ts", ".d.cts", ".d.mts"]
+                                .iter()
+                                .any(|ext| name.ends_with(ext)))
+                        && entry.metadata().is_ok_and(|m| m.len() <= 2_000_000)
+                    {
+                        if let Ok(text) = self.read(&path) {
+                            bytes += text.len();
+                            files.insert(path, text);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(files)
     }
 
     pub fn poms(&self) -> Result<Vec<String>, String> {

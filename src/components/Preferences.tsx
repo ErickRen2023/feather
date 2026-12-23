@@ -33,6 +33,7 @@ import { bindings, shortcutLabel, usesWheel } from '../input/keymap'
 import { Modal } from './Dialogs'
 import { Tool } from './Icons'
 import { KeymapPanel } from './KeymapPanel'
+import { PythonSettings } from './Python'
 import { GoSettings } from './GoSettings'
 import { Toggle } from './ToolControls'
 import type { Workbench } from '../workspace/workbench'
@@ -45,6 +46,7 @@ const pages = {
   font: ['settings.font', CaseSensitive],
   colors: ['settings.colors', Palette],
   plugins: ['settings.plugins', Blocks],
+  python: ['py.settings', CodeXml],
   java: ['java.settings', Coffee],
   go: ['go.ui.settings', CodeXml],
   keymap: ['keymap.title', Keyboard],
@@ -566,7 +568,11 @@ function Colors({ settings: s, change, draft }: Props & { draft: PreviewDraft })
 }
 
 const engineLabels = { typescript: 'plugin.ts', index: 'plugin.tree', syntax: 'color.syntax' } as const
-function Plugins({ settings: s, change, open }: Props & { open: (page: 'java' | 'go') => void }) {
+function Plugins({
+  settings: s,
+  change,
+  open,
+}: Props & { open: (page: 'java' | 'go' | 'python') => void }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('filter.all')
   const disabled = s.disabledPlugins
@@ -576,6 +582,7 @@ function Plugins({ settings: s, change, open }: Props & { open: (page: 'java' | 
       [
         plugin.id,
         plugin.id === 'Java' ? ['JDK', tr('plugin.java'), tr('java.settings')].join(' ') : '',
+        plugin.id === 'Python' ? 'BasedPyright Ruff venv Conda' : '',
         plugin.id === 'Go' ? ['gopls', 'goimports', tr('go.ui.settings')].join(' ') : '',
         ...plugin.extensions.map((ext) => '.' + ext),
       ]
@@ -637,10 +644,19 @@ function Plugins({ settings: s, change, open }: Props & { open: (page: 'java' | 
               <div className="truncate">
                 {id}
                 <small className="truncate">
-                  {id === 'Java' ? tr('plugin.java') : tr(engineLabels[engine])}
+                  {id === 'Python'
+                    ? 'BasedPyright · Ruff'
+                    : id === 'Java'
+                      ? tr('plugin.java')
+                      : tr(engineLabels[engine])}
                   {extensions.length > 0 && ' · ' + extensions.map((ext) => '.' + ext).join('  ')}
                 </small>
               </div>
+              {id === 'Python' && (
+                <button className="prefs-link" disabled={off} onClick={() => open('python')}>
+                  {tr('py.settings')} <ChevronRight size={14} />
+                </button>
+              )}
               {(id === 'Java' || id === 'Go') && (
                 <button
                   className="prefs-link"
@@ -650,6 +666,28 @@ function Plugins({ settings: s, change, open }: Props & { open: (page: 'java' | 
                 >
                   {tr(id === 'Java' ? 'plugin.javaLink' : 'go.ui.link')} <ChevronRight size={14} />
                 </button>
+              )}
+              {id !== 'Python' && (
+                <select
+                  className="plugin-indent"
+                  disabled={off}
+                  title={id + ' · ' + tr('settings.indent')}
+                  aria-label={id + ' · ' + tr('settings.indent')}
+                  value={s.languageIndents[id] ?? ''}
+                  onChange={(e) => {
+                    const languageIndents = { ...s.languageIndents }
+                    if (e.target.value) languageIndents[id] = Number(e.target.value)
+                    else delete languageIndents[id]
+                    change({ languageIndents })
+                  }}
+                >
+                  <option value="">{tr('plugin.defaultIndent')}</option>
+                  {[2, 4, 8].map((count) => (
+                    <option key={count} value={count}>
+                      {tr('settings.spaces', { count })}
+                    </option>
+                  ))}
+                </select>
               )}
               <Toggle
                 label={id}
@@ -682,11 +720,12 @@ export function Preferences({
   function disabled(id: Page) {
     return (
       (id === 'java' && s.disabledPlugins.includes('Java')) ||
-      (id === 'go' && s.disabledPlugins.includes('Go'))
+      (id === 'go' && s.disabledPlugins.includes('Go')) ||
+      (id === 'python' && s.disabledPlugins.includes('Python'))
     )
   }
   const page = disabled(selected) ? 'plugins' : selected
-  const languagePage = page === 'plugins' || page === 'java' || page === 'go'
+  const languagePage = page === 'plugins' || page === 'java' || page === 'go' || page === 'python'
   const props = { settings: s, change }
   function navItem(id: Page) {
     const [label, Icon] = pages[id]
@@ -695,7 +734,11 @@ export function Preferences({
         className={page === id ? 'selected' : ''}
         aria-pressed={page === id}
         disabled={disabled(id)}
-        title={disabled(id) ? tr(id === 'java' ? enableJavaHint : 'go.ui.enable') : undefined}
+        title={
+          disabled(id) && id !== 'python'
+            ? tr(id === 'java' ? enableJavaHint : 'go.ui.enable')
+            : undefined
+        }
         onClick={() => select(id)}
       >
         <Icon size={16} />
@@ -723,6 +766,7 @@ export function Preferences({
           </button>
           <div id="language-pages" role="group" aria-labelledby="language-support" hidden={!expanded}>
             {navItem('plugins')}
+            {navItem('python')}
             {navItem('java')}
             {navItem('go')}
           </div>
@@ -747,6 +791,7 @@ export function Preferences({
             {page === 'go' && (
               <GoSettings wb={wb} run={initialPage === 'goRun'} key={wb.project.nativeId} />
             )}
+            {page === 'python' && wb.python && <PythonSettings wb={wb} py={wb.python} />}
             {page === 'java' && <JdkSettings changed={onJdkChange} />}
             {page === 'keymap' && <KeymapPanel map={s.keymap} change={(keymap) => change({ keymap })} />}
           </div>

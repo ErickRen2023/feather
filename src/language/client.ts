@@ -1,11 +1,13 @@
 import { tr } from '../i18n'
-import type { Action, RequestMap, Request } from './model'
+import { family } from './model'
+import type { PythonEnvironment, Action, RequestMap, Request } from './model'
 import LanguageWorker from './worker?worker'
 
 type Waiting = { request: Request; resolve: (value: never) => void; reject: (err: Error) => void }
 export class LanguageClient {
   private worker = new LanguageWorker()
   private ready = false
+  private environment?: PythonEnvironment
   private failure?: Error
   private lastId = 0
   private pending = new Map<number, Waiting>()
@@ -20,6 +22,7 @@ export class LanguageClient {
         this.failure = undefined
         this.ready = true
         for (const [path, text] of this.versions) this.worker.postMessage({ path, text })
+        if (this.environment) this.worker.postMessage({ environment: this.environment })
         for (const { request } of this.pending.values()) this.worker.postMessage(request)
         return
       }
@@ -29,6 +32,19 @@ export class LanguageClient {
       this.pending.delete(data.id)
     }
     this.worker.onerror = (e) => this.cancel(new Error(e.message || tr('language.failed')))
+  }
+  python(environment: PythonEnvironment) {
+    for (const [id, entry] of this.pending) {
+      if (
+        family(entry.request.path) === 'py' &&
+        !['format', 'organize', 'outline'].includes(entry.request.action)
+      ) {
+        entry.reject(new Error(tr('project.changed')))
+        this.pending.delete(id)
+      }
+    }
+    this.environment = environment
+    if (this.ready) this.worker.postMessage({ environment })
   }
   update(path: string, text: string) {
     if (this.versions.get(path) === text) return

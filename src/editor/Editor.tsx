@@ -76,9 +76,10 @@ class NumberedBookmark extends GutterMarker {
   }
 }
 function preferences(wb: Workbench, path: string, settings: Settings, library = false) {
+  const indent = wb.indent(path, settings)
   return [
-    indentUnit.of(' '.repeat(settings.indent)),
-    EditorState.tabSize.of(settings.indent),
+    indentUnit.of(' '.repeat(indent)),
+    EditorState.tabSize.of(indent),
     settings.wrap ? EditorView.lineWrapping : [],
     wb.pluginEnabled(path)
       ? [library ? [] : assistance(wb, path, settings.suggest), navigation(wb, path, settings.keymap)]
@@ -146,6 +147,7 @@ export const Editor = memo(function Editor({
 }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const language = locale()
+  const indent = wb.indent(b.path, settings)
   useLayoutEffect(() => {
     const revision = b.reload
     const saved = group.positions.get(b)
@@ -265,7 +267,7 @@ export const Editor = memo(function Editor({
   }, [
     b,
     wb,
-    settings.indent,
+    indent,
     settings.minimap,
     settings.sticky,
     settings.wrap,
@@ -320,6 +322,7 @@ export const Editor = memo(function Editor({
   return (
     <div
       className="editor"
+      style={{ '--indent': indent + 'ch' } as React.CSSProperties}
       ref={host}
       onContextMenu={(e) => {
         const view = group.view

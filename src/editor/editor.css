@@ -365,3 +365,15 @@
     display: none;
   }
 }
+.editor .signature {
+  max-height: 280px;
+  overflow: auto;
+}
+.editor .parameters strong {
+  color: var(--blue);
+  text-decoration: underline;
+}
+.editor .symbol-match {
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+  border-bottom: 1px solid var(--blue);
+}

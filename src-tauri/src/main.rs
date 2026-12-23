@@ -13,6 +13,7 @@ mod maven;
 #[cfg(target_os = "macos")]
 mod menu;
 mod project;
+mod python;
 
 use project::{Entry, Root, Snapshot};
 use std::path::PathBuf;
@@ -54,12 +55,12 @@ async fn choose_project(
     state: State<'_, ActiveProject>,
     maven: State<'_, maven::Service>,
     go: State<'_, go::Service>,
-    pending: State<'_, PendingPath>,
+    python: State<'_, python::Service>,
     single: bool,
     external: bool,
 ) -> Result<Option<Snapshot>, String> {
     let supplied = if external {
-        pending.0.lock().unwrap().take()
+        app.state::<PendingPath>().0.lock().unwrap().take()
     } else {
         None
     };
@@ -97,6 +98,7 @@ async fn choose_project(
     if let Some((root, snapshot)) = next {
         maven.reset(root.id);
         go.reset(root.id);
+        python.reset(root.id);
         *state.0.lock().unwrap() = Some(root);
         return Ok(Some(snapshot));
     }
@@ -109,6 +111,7 @@ async fn open_example(
     state: State<'_, ActiveProject>,
     maven: State<'_, maven::Service>,
     go: State<'_, go::Service>,
+    python: State<'_, python::Service>,
     files: Vec<(String, Option<String>)>,
 ) -> Result<Snapshot, String> {
     let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -124,6 +127,7 @@ async fn open_example(
     .map_err(|e| e.to_string())??;
     maven.reset(root.id);
     go.reset(root.id);
+    python.reset(root.id);
     *state.0.lock().unwrap() = Some(root);
     Ok(snapshot)
 }
@@ -131,6 +135,18 @@ async fn open_example(
 #[tauri::command]
 async fn list_project(state: State<'_, ActiveProject>, id: u64) -> Result<Snapshot, String> {
     state.get(id)?.list()
+}
+
+#[tauri::command]
+async fn script_types(
+    state: State<'_, ActiveProject>,
+    id: u64,
+    packages: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let project = state.get(id)?;
+    tauri::async_runtime::spawn_blocking(move || project.script_types(packages))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -232,6 +248,36 @@ async fn java_analyze(
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<java::Service>()
             .query(&config, project.as_ref(), &model, query)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn python_action(
+    app: tauri::AppHandle,
+    state: State<'_, ActiveProject>,
+    id: u64,
+    request: python::Request,
+) -> Result<serde_json::Value, String> {
+    let root = state.get(id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<python::Service>()
+            .action(&root, request, |exe| {
+                let Some(window) = app.get_webview_window("main") else {
+                    return false;
+                };
+                app.dialog()
+                    .message(
+                        tr("py.trustHint")
+                            .replace("{name}", &root.directory().unwrap().display().to_string())
+                            .replace("{exe}", &exe.display().to_string()),
+                    )
+                    .title(tr("py.activate"))
+                    .parent(&window)
+                    .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+                    .blocking_show()
+            })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -348,6 +394,9 @@ fn main() {
     let builder = tauri::Builder::default()
         .manage(PendingPath(Mutex::new(initial)))
         .on_window_event(|window, event| {
+            if let WindowEvent::Destroyed = event {
+                window.state::<python::Service>().reset(0);
+            }
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
                 if let Some(path) = paths.first() {
                     *window.state::<PendingPath>().0.lock().unwrap() = Some(path.clone());
@@ -372,6 +421,7 @@ fn main() {
         .manage(java::Service::default())
         .manage(maven::Service::default())
         .manage(go::Service::default())
+        .manage(python::Service::default())
         .invoke_handler(tauri::generate_handler![
             set_language,
             titlebar_metrics,
@@ -379,12 +429,14 @@ fn main() {
             java_analyze,
             maven_action,
             go_action,
+            python_action,
             git_action,
             choose_project,
             open_example,
             export_file,
             list_project,
             read_file,
+            script_types,
             read_image,
             write_file,
             create_folder

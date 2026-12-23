@@ -1,3 +1,4 @@
+import { browserTypes } from './scriptTypes'
 import { tr } from '../i18n'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { fileName, parent } from '../language/model'
@@ -22,6 +23,7 @@ export type Storage = Listing & {
   mode: 'example' | 'disk' | 'import'
   single?: boolean
   read: (path: string) => Promise<string>
+  typeFiles?: (names: string[]) => Promise<Record<string, string>>
   readImage?: (path: string) => Promise<Blob>
   write: (path: string, text: string, original?: string) => Promise<void>
   mkdir: (path: string) => Promise<void>
@@ -35,12 +37,16 @@ const ignored = new Set([
   '.idea',
   '.gradle',
   '.venv',
+  '.conda',
   'venv',
   '.DS_Store',
   'node_modules',
   'dist',
   'build',
   '__pycache__',
+  '.pytest_cache',
+  '.ruff_cache',
+  '.mypy_cache',
   '.next',
   'target',
 ])
@@ -118,6 +124,7 @@ async function chooseNative(source: OpenSource): Promise<Storage | null> {
     bookmarkId: example ? 'example' : info.bookmark_id,
     git: example || info.single ? undefined : (request) => invoke('git_action', { id, request }),
     mode: example ? 'example' : 'disk',
+    typeFiles: (packages) => invoke('script_types', { id, packages }),
     read: (path) => invoke('read_file', { id, path }),
     async readImage(path) {
       const bytes = await invoke<ArrayBuffer>('read_image', { id, path })
@@ -181,6 +188,7 @@ async function chooseBrowser(single: boolean): Promise<Storage> {
     mode: 'disk',
     single,
     name: root.name,
+    typeFiles: root.kind === 'directory' ? (names) => browserTypes(root, names) : undefined,
     readImage: (path) => handles.get(path)!.getFile(),
     read,
     list,

@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 pub enum Operation {
     #[default]
     Analyze,
+    Complete,
+    Hover,
+    Signature,
     Roots,
     Children,
     Open,
@@ -74,7 +77,10 @@ impl ClassPath {
             .tests
             .iter()
             .any(|path| base.join(file).starts_with(path))
-            || !matches!(query.operation, Operation::Analyze)
+            || matches!(
+                query.operation,
+                Operation::Roots | Operation::Children | Operation::Open
+            )
             || file == &module.pom;
         cp.sources.extend(module.sources.iter().cloned());
         if test {

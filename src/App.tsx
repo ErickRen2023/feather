@@ -17,6 +17,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
+  Play,
+  Pencil,
   Bookmark,
   BookmarkMinus,
   BookmarkPlus,
@@ -74,6 +76,8 @@ import { FileIcon, Tool } from './components/Icons'
 import { NavigationPopup } from './components/NavigationPopup'
 import { Sidebar, ResultRow } from './components/Sidebar'
 import { Finder, Modal, NewItem, BookmarkPicker, BookmarkNumbers } from './components/Dialogs'
+import { PythonOutput, PythonRename } from './components/Python'
+import { isPython } from './workspace/python'
 import { Preferences } from './components/Preferences'
 
 const GitPanel = lazy(() => import('./components/GitPanel'))
@@ -99,6 +103,8 @@ const wb = await startWorkbench()
 wb.trackCaret = initialSettings.trackCaret
 type Popup = 'entry' | 'project' | 'gutter' | 'new' | 'code' | 'tab'
 type Dialog =
+  | 'python'
+  | 'rename'
   | 'goRun'
   | 'go'
   | 'font'
@@ -118,6 +124,7 @@ const activities = [
 function Results() {
   const { results, issues, active: b, matches } = wb
   if (!results) return null
+  if (results === 'python') return wb.python ? <PythonOutput wb={wb} py={wb.python} /> : null
   const other = wb.go?.problems.filter((p) => p.path !== b?.path) ?? []
   const title =
     results === 'issues'
@@ -165,9 +172,9 @@ function Results() {
                 </small>
               </button>
             ))}
-            {!issues.length && !other.length && (
+            {((!issues.length && !other.length) || wb.check !== 'ready') && (
               <div className="side-note">
-                <CircleCheck size={15} /> {tr('problems.none')}
+                {wb.check === 'ready' && <CircleCheck size={15} />} {wb.checkLabel}
               </div>
             )}
           </>
@@ -212,7 +219,7 @@ function Empty({
     </div>
   )
 }
-function Status({ settings, configure }: { settings: Settings; configure: () => void }) {
+function Status({ settings, configure }: { settings: Settings; configure: (python?: boolean) => void }) {
   const b = wb.active
   return (
     <footer className="status">
@@ -286,8 +293,16 @@ function Status({ settings, configure }: { settings: Settings; configure: () => 
       {b && (
         <>
           <span>{tr('status.position', { line: wb.cursor.line, column: wb.cursor.col })}</span>
-          <button onClick={configure}>
-            {tr('status.spaces')} {settings.indent}
+          {isPython(b.path) && wb.python && (
+            <button
+              onClick={() => configure(true)}
+              title={wb.python.runtime?.interpreter ?? tr('py.settings')}
+            >
+              {wb.python.label}
+            </button>
+          )}
+          <button onClick={() => configure(isPython(b.path) && !!wb.python)}>
+            {tr('status.spaces')} {wb.indent(b.path, settings)}
           </button>
           <span>UTF-8{b.original.startsWith('\uFEFF') ? ' BOM' : ''}</span>
           <span>{b.original.includes('\r\n') ? 'CRLF' : 'LF'}</span>
@@ -315,6 +330,7 @@ export default function App() {
     group?: Pane
     tab?: Buffer
   } | null>(null)
+  const [renameAt, setRenameAt] = useState(0)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [confirm, setConfirm] = useState<Confirmation | null>(null)
   const [query, setQuery] = useState('')
@@ -1000,7 +1016,7 @@ export default function App() {
           {pending}　{tr('keymap.waiting')}
         </div>
       )}
-      <Status settings={settings} configure={() => setDialog('settings')} />
+      <Status settings={settings} configure={(python) => setDialog(python ? 'python' : 'settings')} />
       {wb.candidates && <NavigationPopup wb={wb} list={wb.candidates} />}
       {popup && (
         <div
@@ -1085,6 +1101,42 @@ export default function App() {
                     () => run('format'),
                     shortcut('format'),
                   )}
+                {b && wb.python && isPython(b.path) && !b.library && (
+                  <>
+                    {menuItem(
+                      <TextAlignStart />,
+                      tr('py.organize'),
+                      () => void wb.python?.format(b, true).catch((e) => wb.alert(e)),
+                    )}
+                    {menuItem(<Pencil />, tr('py.rename'), () => {
+                      setRenameAt(popup.pos ?? 0)
+                      setDialog('rename')
+                    })}
+                    {wb.issues
+                      .filter(
+                        (d) => d.fix && popup.pos != null && d.from <= popup.pos && d.to >= popup.pos,
+                      )
+                      .map((d, i) => (
+                        <div key={i}>{menuItem(<Pencil />, d.fix!.label, () => wb.quickFix(b, d))}</div>
+                      ))}
+                    {menuItem(<Gear />, tr('py.settings'), () => setDialog('python'))}
+                    {wb.python.native &&
+                      (['file', 'pytest', 'unittest'] as const).map((a) => (
+                        <div key={a}>
+                          {menuItem(
+                            <Play />,
+                            tr(`py.run.${a}`),
+                            () => (wb.python?.runtime ? void wb.python.run(a) : setDialog('python')),
+                            undefined,
+                            wb.python?.status === 'running' || (a === 'file' && b.path.endsWith('.pyi')),
+                          )}
+                        </div>
+                      ))}
+                    {wb.python.status !== 'idle' &&
+                      menuItem(<PanelBottom />, tr('py.output'), () => wb.showResults('python'))}
+                    <hr />
+                  </>
+                )}
                 {menuItem(
                   <Scissors />,
                   tr('edit.cut'),
@@ -1210,7 +1262,12 @@ export default function App() {
           />
         </Suspense>
       )}
-      {(dialog === 'settings' || dialog === 'font' || dialog === 'go' || dialog === 'goRun') && (
+      {dialog === 'rename' && <PythonRename wb={wb} pos={renameAt} close={dismiss} />}
+      {(dialog === 'python' ||
+        dialog === 'settings' ||
+        dialog === 'font' ||
+        dialog === 'go' ||
+        dialog === 'goRun') && (
         <Preferences
           wb={wb}
           initialPage={dialog === 'settings' ? 'general' : dialog}

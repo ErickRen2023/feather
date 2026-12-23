@@ -27,6 +27,7 @@ export type Settings = {
   lineHeight: number
   ligatures: boolean
   indent: number
+  languageIndents: Record<string, number>
   wrap: boolean
   minimap: boolean
   suggest: boolean
@@ -51,6 +52,7 @@ export const defaultSettings: Settings = {
   lineHeight: 1.64,
   ligatures: false,
   indent: 2,
+  languageIndents: {},
   wrap: false,
   minimap: true,
   suggest: true,
@@ -91,6 +93,12 @@ export function readSettings(): Settings {
       language: languagePreference(s.language),
       lineHeight: lineHeightValue(s.lineHeight),
       disabledPlugins,
+      languageIndents: Object.fromEntries(
+        plugins.flatMap(({ id }) => {
+          const value = s.languageIndents?.[id]
+          return id !== 'Python' && [2, 4, 8].includes(value) ? [[id, value]] : []
+        }),
+      ),
       keymap: preserveCustomBindings(s.keymap),
     }
   } catch {

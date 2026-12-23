@@ -10,7 +10,7 @@ import java.util.*;
 import java.util.regex.*;
 import java.util.zip.*;
 import javax.lang.model.element.*;
-import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.*;
 import javax.tools.*;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.w3c.dom.Node;
@@ -60,6 +60,7 @@ class FeatherJava {
             } catch (EOFException eof) {
                 return;
             }
+            int assist = input.readUnsignedByte();
             int release = input.readInt();
             Locale locale = Locale.forLanguageTag(read(input));
             String root = read(input), path = read(input), text = read(input);
@@ -85,6 +86,7 @@ class FeatherJava {
                 FeatherLibraries libraries = new FeatherLibraries(project, cfr, pos == -4);
                 DataOutputStream out = new DataOutputStream(response);
                 Result result = new Result();
+                result.assist = assist;
                 if (pos < -1) libraries.browse(pos, path, out);
                 else {
                     analyze(project, libraries, root, path, text, pos, release, locale, lombok, result, out);
@@ -93,6 +95,12 @@ class FeatherJava {
                 out.writeInt(result.related);
                 if (result.related >= 0) out.writeInt(result.end);
                 out.writeInt(result.resolved ? 1 : 0);
+                out.writeInt(result.completions.size());
+                for (String[] completion : result.completions.values())
+                    for (String field : completion) write(out, field);
+                write(out, result.hover);
+                write(out, result.signature);
+                out.writeInt(result.active);
                 response.writeTo(output);
             } catch (Exception | StackOverflowError | LinkageError e) {
                 output.writeInt(-1);
@@ -116,10 +124,22 @@ class FeatherJava {
     static class Result {
         int related = -1, end;
         boolean resolved;
+        int assist, active;
+        String hover = "", signature = "";
+        final Map<String, String[]> completions = new LinkedHashMap<>();
     }
 
     static void analyze(Project project, FeatherLibraries libraries, String root, String path, String text,
                         int pos, int release, Locale locale, String processor, Result result, DataOutputStream out) throws Exception {
+        // A bare member expression is not a Java statement. Parse a synthetic
+        // call so javac retains its receiver even halfway through a name.
+        if (result.assist == 1 && pos >= 0 && pos <= text.length()) {
+            int end = pos;
+            while (pos > 0 && Character.isJavaIdentifierPart(text.charAt(pos-1))) pos--;
+            while (end < text.length() && Character.isJavaIdentifierPart(text.charAt(end))) end++;
+            if (pos > 0 && text.charAt(pos - 1) == '.')
+                text = text.substring(0,pos) + "__feather__()" + text.substring(end);
+        }
         JavaFileObject file = source(path, text);
         List<Diagnostic<? extends JavaFileObject>> issues = new ArrayList<>();
         DiagnosticListener<JavaFileObject> listener = d -> {
@@ -139,7 +159,7 @@ class FeatherJava {
                 CompilationUnitTree original = FeatherLombok.collect(discovery, inputs, Path.of(root));
                 // Lombok may remove the annotation tree during transformation.
                 // Resolve a click on its type against the original compiler tree.
-                if (pos >= 0) {
+                if (pos >= 0 && result.assist == 0) {
                     AtCursor cursor = new AtCursor(Trees.instance(discovery), original, pos);
                     cursor.scan(original, null);
                     if (cursor.hit instanceof TypeElement && cursor.hit.getKind() == ElementKind.ANNOTATION_TYPE
@@ -163,6 +183,11 @@ class FeatherJava {
                 out.writeInt(end);
                 write(out, d.getMessage(locale));
             }
+            if (result.assist != 0 && pos >= 0) {
+                new Assistance(task, unit, pos, result, text).scan(unit, null);
+                write(out, "");
+                return;
+            }
             if (pos >= 0) {
                 Trees trees = Trees.instance(task);
                 AtCursor finder = new AtCursor(trees, unit, pos);
@@ -182,6 +207,71 @@ class FeatherJava {
                 }
             }
             write(out, "");
+        }
+    }
+
+    static class Assistance extends AtCursor {
+        final JavacTask task;
+        final Result result;
+        final String text;
+        Assistance(JavacTask task, CompilationUnitTree unit, int pos, Result result, String text) {
+            super(Trees.instance(task), unit, pos);
+            this.task = task;
+            this.result = result;
+            this.text = text;
+        }
+
+        @Override void check(Tree node, Name name) {
+            super.check(node, name);
+            if (result.assist == 2 && hit != null && hit.asType().getKind() != TypeKind.ERROR && result.hover.isEmpty()) {
+                String doc = task.getElements().getDocComment(hit);
+                result.hover = hit + " · " + hit.asType() + "\n" + hit.getEnclosingElement()
+                        + (doc == null ? "" : "\n\n" + doc.trim());
+            }
+        }
+
+        @Override public Void visitMemberSelect(MemberSelectTree node, Void p) {
+            if (result.assist == 1 && node.getIdentifier().contentEquals("__feather__") &&
+                    trees.getSourcePositions().getEndPosition(unit,node) == pos + node.getIdentifier().length()) {
+                TreePath receiver = new TreePath(getCurrentPath(), node.getExpression());
+                TypeMirror type = trees.getTypeMirror(receiver);
+                if (type == null || type.getKind() != TypeKind.DECLARED) return null;
+                DeclaredType declared = (DeclaredType) type;
+                boolean staticOnly = trees.getElement(receiver) instanceof TypeElement;
+                Scope scope = trees.getScope(getCurrentPath());
+                for (Element member : task.getElements().getAllMembers((TypeElement) declared.asElement())) {
+                    boolean method = member.getKind() == ElementKind.METHOD;
+                    if (!method && !member.getKind().isField()) continue;
+                    if (staticOnly && !member.getModifiers().contains(Modifier.STATIC)) continue;
+                    if (!trees.isAccessible(scope, member, declared)) continue;
+                    String label = member.getSimpleName().toString();
+                    TypeMirror resolved = task.getTypes().asMemberOf(declared, member);
+                    result.completions.putIfAbsent(label, new String[]{label, resolved.toString(), method ? "method" : "property"});
+                    if (result.completions.size() >= 500) break;
+                }
+                return null;
+            }
+            return super.visitMemberSelect(node,p);
+        }
+
+        @Override public Void visitMethodInvocation(MethodInvocationTree node, Void p) {
+            if (result.assist == 3) {
+                long afterName = trees.getSourcePositions().getEndPosition(unit,node.getMethodSelect());
+                long end = trees.getSourcePositions().getEndPosition(unit,node);
+                if (afterName >= 0 && afterName < pos && pos <= end) {
+                    Element method = trees.getElement(getCurrentPath());
+                    if (method instanceof ExecutableElement) {
+                        result.signature = method.toString();
+                        int active = 0;
+                        for (ExpressionTree argument : node.getArguments()) {
+                            int after = (int)trees.getSourcePositions().getEndPosition(unit,argument);
+                            if (after >= 0 && after < pos && text.substring(after,pos).contains(",")) active++;
+                        }
+                        result.active = active;
+                    }
+                }
+            }
+            return super.visitMethodInvocation(node,p);
         }
     }
 

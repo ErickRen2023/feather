@@ -26,11 +26,15 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-端到端测试使用生产构建，在 Chromium 和 WebKit 中运行。桌面端集成测试通过 [Rust 测试适配器](../src-tauri/examples/desktop_bridge.rs) 访问临时项目。完整测试需要 Git、Cargo 和本机 JDK 11+。
+端到端测试使用生产构建，在 Chromium 和 WebKit 中运行。桌面端集成测试通过 [Rust 测试适配器](../src-tauri/examples/desktop_bridge.rs) 访问临时项目。完整测试需要 Git、Cargo、本机 JDK 11+ 和带 venv 的 Python 3.8+。
 
 - Java 用例覆盖未保存内容的类型检查、JDK 切换、语言标准、源码跳转和只读保护。
 - Git 用例在临时仓库中验证暂存、自动提交、修订、历史、分支切换和冲突处理。
 - 编辑器用例覆盖补全、导航、分屏、引用、插件、快捷键、书签、自动保存、搜索和小窗口布局。Chromium 验证浏览器文件系统的保存冲突，WebKit 验证文件导入和下载。
+
+## Python 集成测试
+
+先运行 `npm run build`，再运行 `npx playwright test tests/python.spec.ts`。测试在临时目录用 `python3 -m venv --without-pip` 建立环境并加入带类型的示例库，无需下载依赖。可用 `FEATHER_PYTHON` 指定其他 Python 3.8+ 可执行文件。将 `FEATHER_PYTEST` 设为已安装 pytest 和 packaging 的另一个解释器的绝对路径后，还会测试切换环境、真实第三方成员补全和 pytest 运行。解释器信任对话框由测试适配器处理，拒绝和过期授权通过 Rust 单测覆盖。
 
 ## Go 集成测试
 

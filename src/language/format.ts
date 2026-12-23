@@ -1,13 +1,37 @@
+import { getIndentUnit } from '@codemirror/language'
+import { isolateHistory } from '@codemirror/commands'
 import { tr } from '../i18n'
 import type { Workbench, Buffer } from '../workspace/workbench'
 import { pluginFor } from './plugins'
 
-export type FormatRequest = { language: 'Java' | 'Go'; text: string }
+const formats = [
+  'Java',
+  'Go',
+  'Python',
+  'TypeScript',
+  'JavaScript',
+  'TSX',
+  'JSX',
+  'JSON',
+  'YAML',
+  'XML',
+  'SQL',
+  'MySQL',
+  'Rust',
+  'C',
+  'C++',
+] as const
+export type FormatRequest = {
+  language: (typeof formats)[number]
+  text: string
+  path: string
+  tabWidth: number
+}
 
 export function formatter(wb: Workbench, b?: Buffer) {
   if (!b || b.library || wb.isReadOnly(b.path) || !wb.pluginEnabled(b.path)) return
   const lang = pluginFor(b.path)?.id
-  if (lang === 'Java' || lang === 'Go') return lang
+  return formats.find((f) => f === lang)
 }
 
 async function formattedSource(request: FormatRequest) {
@@ -40,10 +64,15 @@ export async function formatDocument(wb: Workbench) {
   const doc = view.state.doc
   const text = doc.toString()
   try {
+    if (language === 'Python') {
+      await wb.python?.format(b)
+      if (view === wb.editor) view.focus()
+      return
+    }
     const [formatted, { diff }] = await Promise.all([
       language === 'Go' && wb.go
         ? wb.go.format(b.path, text, false).then((r) => r.formatted)
-        : formattedSource({ language, text }),
+        : formattedSource({ language, text, path: b.path, tabWidth: getIndentUnit(view.state) }),
       import('@codemirror/merge'),
     ])
     if (wb.active !== b || view !== wb.editor || !formatter(wb, b)) return
@@ -56,7 +85,7 @@ export async function formatDocument(wb: Workbench) {
       to: toA,
       insert: formatted.slice(fromB, toB),
     }))
-    view.dispatch({ changes, userEvent: 'input.format' })
+    view.dispatch({ changes, annotations: isolateHistory.of('full'), userEvent: 'input.format' })
     view.focus()
   } catch (error) {
     wb.alert(tr('format.failed') + ' ' + String(error).slice(0, 240))

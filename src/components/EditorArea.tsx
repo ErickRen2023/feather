@@ -12,6 +12,8 @@ import {
 import {
   X,
   Check,
+  CircleDashed,
+  Clock3,
   CircleAlert,
   ChevronRight,
   LockKeyhole,
@@ -279,8 +281,17 @@ function EditorGroup({
             )}
             {active && !b.library && (
               <button
-                className={'check-code ' + (wb.issues.length ? 'warning' : '')}
-                title={wb.issues.length ? tr('problems.view') : tr('problems.none')}
+                className={
+                  'check-code ' +
+                  (wb.issues.length || wb.check === 'failed'
+                    ? 'warning'
+                    : wb.check === 'ready'
+                      ? ''
+                      : 'pending')
+                }
+                title={wb.checkLabel}
+                aria-label={wb.checkLabel}
+                data-check={wb.check}
                 onClick={() => wb.showResults(wb.results === 'issues' ? null : 'issues')}
               >
                 {wb.issues.length ? (
@@ -288,8 +299,14 @@ function EditorGroup({
                     <CircleAlert size={15} />
                     {wb.issues.length}
                   </>
-                ) : (
+                ) : wb.check === 'ready' ? (
                   <Check size={16} />
+                ) : wb.check === 'checking' ? (
+                  <Clock3 size={15} />
+                ) : wb.check === 'failed' ? (
+                  <CircleAlert size={15} />
+                ) : (
+                  <CircleDashed size={15} />
                 )}
               </button>
             )}

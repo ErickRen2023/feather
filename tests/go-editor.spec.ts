@@ -427,3 +427,20 @@ test('Go selectors follow promoted fields and methods but respect a shadowing fi
     await f.close()
   }
 })
+
+test('gopls assists unsaved Go selectors in the editor', async ({ page }) => {
+  const f = await mount(page, { 'main.go': 'package main\nfunc main(){}\n' })
+  try {
+    const source = 'package main\nimport "strings"\nfunc main(){ _ = strings.'
+    await replace(page, source + 'ToUp')
+    await page.keyboard.type('p')
+    await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('ToUpper', { timeout: 18000 })
+    await page.keyboard.press('Escape')
+    await replace(page, source + 'ToUpper("city") }')
+    await code(page).getByText('ToUpper', { exact: true }).hover()
+    await expect(page.locator('.signature')).toContainText('returns', { timeout: 18000 })
+    expect(f.read()).not.toContain('ToUpper')
+  } finally {
+    await f.close()
+  }
+})

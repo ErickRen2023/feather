@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import type { Issue, Location } from './model'
+import type { Suggestion, Issue, Location } from './model'
 
 export type Jdk = {
   home: string
@@ -24,6 +24,10 @@ export type JdkRequest =
   | { kind: 'remove'; home: string }
 export type JavaSource = Location & { text: string }
 type Report = {
+  completions: Suggestion[]
+  hover: string
+  signature: string
+  active: number
   issues: Issue[]
   target: JavaSource | null
   entries: LibraryEntry[]
@@ -41,11 +45,12 @@ export function analyzeJava(
   text: string,
   pos?: number,
   context?: string,
+  operation: 'analyze' | 'complete' | 'hover' | 'signature' = 'analyze',
 ) {
   if (!isTauri()) return null
   return invoke<Report | null>('java_analyze', {
     id: id ?? null,
-    query: { path, text, pos: pos ?? null, context },
+    query: { path, text, pos: pos ?? null, context, operation },
   })
 }
 

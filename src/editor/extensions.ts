@@ -1,3 +1,4 @@
+import { assist } from '../language/assistance'
 import { bindings, stroke, type Keymap } from '../input/keymap'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags as t } from '@lezer/highlight'
@@ -11,6 +12,8 @@ import {
   hoverTooltip,
 } from '@codemirror/view'
 import { autocompletion, type CompletionContext } from '@codemirror/autocomplete'
+import { family } from '../language/model'
+import { completion, inProse, pythonLocal, symbolHints } from './intelligence'
 import { hasAnalysis } from '../language/plugins'
 import type { Workbench } from '../workspace/workbench'
 
@@ -49,8 +52,9 @@ export const guides = ViewPlugin.fromClass(
 )
 
 export function assistance(wb: Workbench, path: string, auto: boolean): Extension {
+  const language = family(path)
   const source = async (ctx: CompletionContext) => {
-    if (ctx.state.doc.length > 500000) return null
+    if (ctx.state.doc.length > 500000 || inProse(ctx.state, ctx.pos)) return null
     const word = ctx.matchBefore(/[\w$\u00C0-\uFFFF]*$/)
     const from = word?.from ?? ctx.pos
     if (
@@ -61,9 +65,15 @@ export function assistance(wb: Workbench, path: string, auto: boolean): Extensio
       return null
     wb.sync()
     try {
-      const options = await wb.client.ask('complete', path, ctx.pos)
+      const client = wb.client
+      const options = await assist(wb, 'complete', path, ctx.pos)
+      if (client !== wb.client || (ctx.view && ctx.view.state.doc !== ctx.state.doc)) return null
       if (ctx.aborted || !options.length) return null
-      return { from, options, validFor: /^[\w$\u00C0-\uFFFF]*$/ }
+      return {
+        from,
+        options: options.map((o) => completion(o, ctx)),
+        validFor: language === 'py' ? undefined : /^[\w$\u00C0-\uFFFF]*$/,
+      }
     } catch {
       return null
     }
@@ -74,9 +84,10 @@ export function assistance(wb: Workbench, path: string, auto: boolean): Extensio
       defaultKeymap: false,
       activateOnTyping: auto,
       activateOnTypingDelay: 85,
-      override: indexed ? [source] : null,
+      override: language === 'py' ? [pythonLocal, source] : indexed ? [source] : null,
       maxRenderedOptions: 50,
     }),
+    ['py', 'js', 'go', 'java', 'cpp', 'rs'].includes(language) ? symbolHints(wb, path, auto) : [],
     indexed ? [] : EditorState.languageData.of(() => [{ autocomplete: source }]),
   ]
 }
@@ -122,7 +133,10 @@ export function navigation(wb: Workbench, path: string, map: Keymap): Extension 
         const word = view.state.wordAt(pos)
         if (wb.candidates || !word || view.state.doc.length > 500000 || !hasAnalysis(path)) return null
         wb.sync()
-        const info = await wb.client.ask('hover', path, pos).catch(() => '')
+        const doc = view.state.doc,
+          client = wb.client
+        const info = await assist(wb, 'hover', path, pos).catch(() => '')
+        if (view.state.doc !== doc || wb.client !== client || wb.editor !== view) return null
         if (!info || wb.candidates) return null
         return {
           pos: word.from,

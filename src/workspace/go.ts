@@ -55,7 +55,17 @@ export type Problem = { path: string; line: number; column: number; message: str
 export type Model = { modules: Module[]; problems: Problem[] }
 export type Query = {
   operation:
-    'definition' | 'references' | 'implementation' | 'diagnostics' | 'organize' | 'open' | 'children'
+    | 'completion'
+    | 'hover'
+    | 'signatureHelp'
+    | 'documentHighlight'
+    | 'definition'
+    | 'references'
+    | 'implementation'
+    | 'diagnostics'
+    | 'organize'
+    | 'open'
+    | 'children'
   path: string
   context?: string
   pos?: number
@@ -64,6 +74,7 @@ export type Query = {
 }
 export type Target = Location & { text?: string; label?: string; context?: string }
 export type Result = {
+  result?: unknown
   issues?: Issue[]
   targets?: Target[]
   formatted?: string
@@ -159,6 +170,9 @@ export class GoSession {
   private pending = false
   private undo = new Map<string, Edit>()
   private titleError = ''
+  get languageFailed() {
+    return !!this.titleError
+  }
   private ready: Promise<void>
   private id: number
   constructor(private wb: Workbench) {
