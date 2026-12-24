@@ -66,6 +66,25 @@ function project(files: Record<string, string>, rootModule = true) {
   return { folder, home, env, put, sync, query, navigate, close }
 }
 
+test('gopls provides editor suggestions, documentation and signatures from unsaved text', async () => {
+  const f = project({ 'main.go': 'package app\n' })
+  try {
+    await f.sync()
+    const text = 'package app\nimport "strings"\nfunc Upper() { _ = strings.ToUpper("hey") }'
+    const query = (operation: Query['operation'], source: string, pos: number) =>
+      f.query(operation, 'main.go', { text: source, pos }).then((v) => JSON.stringify(v.result))
+    const pos = text.indexOf('ToUpper') + 3
+    expect(await query('completion', text.slice(0, pos) + ' }', pos)).toContain('ToUpper')
+    expect(await query('hover', text, pos)).toContain('ToUpper')
+    expect(await query('signatureHelp', text.replace('"hey"', ''), text.indexOf('"hey"'))).toContain(
+      'string',
+    )
+    expect(await query('documentHighlight', text, pos)).toContain('range')
+  } finally {
+    await f.close()
+  }
+})
+
 test('gopls validates the latest unsaved snapshots and organizes imports using UTF-16 positions', async () => {
   const main = 'package app\nimport "fmt"\nfunc Run() { fmt.Println("🍊", Number) }\n'
   const pair = 'package app\nconst Number = 42\n'

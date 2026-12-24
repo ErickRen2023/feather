@@ -20,6 +20,8 @@ mod libraries;
 mod maven;
 #[path = "../src/project.rs"]
 mod project;
+#[path = "../src/python.rs"]
+mod python;
 use serde_json::{json, Value};
 
 struct Desktop {
@@ -27,6 +29,7 @@ struct Desktop {
     java: java::Service,
     maven: maven::Service,
     go: go::Service,
+    python: python::Service,
     config: std::path::PathBuf,
 }
 
@@ -61,6 +64,11 @@ fn handle(desktop: &Desktop, input: Value) -> Result<Value, String> {
                 |home| java::Service::default().releases(home)
             )?)
         }
+        "python_action" => desktop.python.action(
+            root,
+            serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?,
+            |_| input["pythonTrust"].as_bool().unwrap_or(true),
+        )?,
         "go_action" => desktop.go.action(
             root,
             config,
@@ -82,6 +90,9 @@ fn handle(desktop: &Desktop, input: Value) -> Result<Value, String> {
         "git_action" => json!(git::run(
             root,
             serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?
+        )?),
+        "script_types" => json!(root.script_types(
+            serde_json::from_value(input["packages"].clone()).map_err(|e| e.to_string())?
         )?),
         "read_file" => json!(root.read(path)?),
         "read_image" => json!(root.read_image(path)?),
@@ -110,7 +121,10 @@ fn main() {
     maven.reset(root.id);
     let go = go::Service::default();
     go.reset(root.id);
+    let python = python::Service::default();
+    python.reset(root.id);
     let desktop = Desktop {
+        python,
         root,
         config,
         java: java::Service::default(),

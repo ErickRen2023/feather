@@ -30,12 +30,23 @@ pub struct Target {
 }
 
 #[derive(Debug, Serialize)]
+struct Completion {
+    label: String,
+    detail: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+#[derive(Debug, Serialize)]
 pub struct Report {
     issues: Vec<Issue>,
     target: Option<Target>,
     entries: Vec<LibraryEntry>,
     related: Option<[u32; 2]>,
     resolved: bool,
+    completions: Vec<Completion>,
+    hover: String,
+    signature: String,
+    active: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -109,7 +120,23 @@ fn report(reader: &mut impl Read) -> io::Result<Report> {
         Some([start, number(reader)?])
     };
     let resolved = number(reader)? != 0;
+    let count = number(reader)?;
+    if count > 500 {
+        return Err(io::Error::other(tr("java.response")));
+    }
+    let mut completions = Vec::new();
+    for _ in 0..count {
+        completions.push(Completion {
+            label: string(reader)?,
+            detail: string(reader)?,
+            kind: string(reader)?,
+        })
+    }
     Ok(Report {
+        completions,
+        hover: string(reader)?,
+        signature: string(reader)?,
+        active: number(reader)?,
         issues,
         target,
         entries,
@@ -322,8 +349,10 @@ impl Service {
             operation,
             ..
         } = query;
-        if (matches!(operation, Operation::Analyze)
-            && !path.to_ascii_lowercase().ends_with(".java"))
+        if (matches!(
+            operation,
+            Operation::Analyze | Operation::Complete | Operation::Hover | Operation::Signature
+        ) && !path.to_ascii_lowercase().ends_with(".java"))
             || path.len() > 4096
             || text.len() > 5 * 1024 * 1024
             || pos.is_some_and(|n| n > text.len() as u32)
@@ -332,12 +361,20 @@ impl Service {
         }
         let mut data = Vec::new();
         let position = match operation {
-            Operation::Analyze => pos.unwrap_or(u32::MAX),
+            Operation::Analyze | Operation::Complete | Operation::Hover | Operation::Signature => {
+                pos.unwrap_or(u32::MAX)
+            }
             Operation::Roots => (-2i32) as u32,
             Operation::Children => (-3i32) as u32,
             Operation::Open => (-4i32) as u32,
         };
         data.extend_from_slice(&position.to_be_bytes());
+        data.push(match operation {
+            Operation::Complete => 1,
+            Operation::Hover => 2,
+            Operation::Signature => 3,
+            _ => 0,
+        });
         data.extend_from_slice(&u32::from(jdk.release.unwrap_or(0)).to_be_bytes());
         fn put(data: &mut Vec<u8>, part: &str) {
             data.extend_from_slice(&(part.len() as u32).to_be_bytes());

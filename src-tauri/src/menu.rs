@@ -9,6 +9,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .about_with_text(tr("menu.about"), None)
         .separator()
         .text("settings", tr("menu.settings"))
+        .text("cli", tr("menu.cli"))
         .separator()
         .services_with_text(tr("menu.services"))
         .separator()

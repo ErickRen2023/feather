@@ -87,6 +87,14 @@ describe('auto-save', () => {
       expect(wb.needsSave(buffer)).toBe(false)
     },
   )
+  it('does not let formatting make an externally changed file look saved', async () => {
+    wb.changed(buffer, 'original  ')
+    vi.spyOn(wb.project, 'read').mockResolvedValue('changed externally')
+    await expect(wb.applyFormat(buffer, 'original  ', 'original')).rejects.toThrow(/not overwritten/)
+    expect(buffer.text).toBe('original  ')
+    expect(dirty(buffer)).toBe(true)
+    expect(wb.project.write).not.toHaveBeenCalled()
+  })
   it('keeps a conflict dirty until the user retries', async () => {
     const writer = vi.mocked(wb.project.write)
     writer.mockRejectedValueOnce(Error('external change'))
@@ -110,4 +118,30 @@ describe('auto-save', () => {
     await vi.advanceTimersByTimeAsync(500)
     expect(buffer.saved).toBe('first')
   })
+})
+
+it('an old create completion cannot register, stage or open a path in a different project', async () => {
+  vi.stubGlobal('window', globalThis)
+  try {
+    const wb = new Workbench()
+    let finish!: () => void
+    vi.mocked(wb.project.write).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    const pending = wb.create('delayed.txt', false)
+    const next = { ...wb.project, entries: [], read: vi.fn(async () => 'other') }
+    await wb.load(next)
+    const stage = vi.spyOn(wb.git, 'saved')
+    finish()
+    await pending
+    expect(next.entries).toEqual([])
+    expect(next.read).not.toHaveBeenCalled()
+    expect(stage).not.toHaveBeenCalled()
+    expect(wb.tabs).toHaveLength(0)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

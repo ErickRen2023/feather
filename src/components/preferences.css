@@ -266,6 +266,10 @@
 .plugin-row {
   gap: 12px;
 }
+.plugin-row .plugin-indent {
+  max-width: 110px;
+  font-size: 12px;
+}
 .plugin-row .prefs-toggle {
   margin-right: 0;
 }

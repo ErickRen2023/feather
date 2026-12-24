@@ -21,8 +21,12 @@ const IGNORED: &[&str] = &[
     "target",
     ".next",
     ".venv",
+    ".conda",
     "venv",
     "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".mypy_cache",
     ".gradle",
     ".idea",
     "dist",
@@ -178,6 +182,12 @@ impl Root {
                     continue;
                 }
                 let path = child.path();
+                if meta.is_dir()
+                    && child.file_name() == "env"
+                    && (path.join("pyvenv.cfg").is_file() || path.join("conda-meta").is_dir())
+                {
+                    continue;
+                }
                 let Some(relative) = path.strip_prefix(&self.path).ok().and_then(|p| p.to_str())
                 else {
                     continue;
@@ -190,6 +200,60 @@ impl Root {
             }
         }
         Ok(false)
+    }
+
+    // Only walk declaration trees of packages imported by project sources.
+    // Never invoke npm or execute a module to discover its types.
+    pub fn script_types(
+        &self,
+        packages: Vec<String>,
+    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+        self.directory()?;
+        let mut files = std::collections::BTreeMap::new();
+        let mut count = 0;
+        let mut bytes = 0;
+        for package in packages.into_iter().take(120) {
+            let mut pending = vec![format!("node_modules/{package}")];
+            while let Some(dir) = pending.pop() {
+                let Ok(base) = self.resolve(&dir) else {
+                    continue;
+                };
+                let Ok(entries) = fs::read_dir(base) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    count += 1;
+                    if count > 5000 || bytes > 8_000_000 {
+                        return Ok(files);
+                    }
+                    let Ok(kind) = entry.file_type() else {
+                        continue;
+                    };
+                    let Ok(name) = entry.file_name().into_string() else {
+                        continue;
+                    };
+                    if name.starts_with('.') || name == "node_modules" {
+                        continue;
+                    }
+                    let path = format!("{dir}/{name}");
+                    if kind.is_dir() && path.matches('/').count() < 15 {
+                        pending.push(path)
+                    } else if kind.is_file()
+                        && (name == "package.json"
+                            || [".d.ts", ".d.cts", ".d.mts"]
+                                .iter()
+                                .any(|ext| name.ends_with(ext)))
+                        && entry.metadata().is_ok_and(|m| m.len() <= 2_000_000)
+                    {
+                        if let Ok(text) = self.read(&path) {
+                            bytes += text.len();
+                            files.insert(path, text);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(files)
     }
 
     pub fn poms(&self) -> Result<Vec<String>, String> {
@@ -308,6 +372,21 @@ impl Root {
         tmp.write_all(text.as_bytes()).map_err(message)?;
         tmp.as_file().sync_all().map_err(message)?;
         if let Some(before) = original {
+            // Different Feather processes may save the same file. Keep the Unix
+            // advisory lock through the rename and re-read the path under it:
+            // a handle opened before a competing rename can point at the old inode.
+            #[cfg(unix)]
+            let _guard = {
+                if !path.is_file() {
+                    return Err(tr("file.missing").into());
+                }
+                let file = fs::File::open(&path).map_err(message)?;
+                file.try_lock().map_err(|e| match e {
+                    fs::TryLockError::WouldBlock => tr("file.busy").into(),
+                    fs::TryLockError::Error(err) => message(err),
+                })?;
+                file
+            };
             if self.read(relative)? != before {
                 return Err(tr("file.diskConflict").into());
             }
@@ -365,6 +444,26 @@ mod tests {
         assert!(root.save(file, Some(&before), "bad").is_err());
         assert_eq!(root.read(file).unwrap(), "value = 2");
         assert_eq!(root.list().unwrap().entries.len(), 2);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_concurrent_save_cannot_replace_a_locked_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::new(dir.path().into(), false).unwrap();
+        root.save("notes.txt", None, "original").unwrap();
+        let file = fs::File::open(dir.path().join("notes.txt")).unwrap();
+        file.try_lock().unwrap();
+        assert!(root.save("notes.txt", Some("original"), "other").is_err());
+        assert_eq!(root.read("notes.txt").unwrap(), "original");
+        // Release explicitly even if another test is spawning a child and
+        // its inherited descriptor has not closed yet.
+        file.unlock().unwrap();
+        drop(file);
+        root.save("notes.txt", Some("original"), "latest").unwrap();
+        assert!(root.save("notes.txt", Some("original"), "stale").is_err());
+        assert_eq!(root.read("notes.txt").unwrap(), "latest");
+        assert_eq!(root.list().unwrap().entries.len(), 1);
     }
 
     #[test]

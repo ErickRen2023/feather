@@ -406,3 +406,28 @@ test('unsaved type changes are immediately visible in another file', async ({ pa
   await expect(list).toContainText('stationId')
   await expect(list).not.toContainText('daily')
 })
+
+test('Alt drag edits every row in a rectangle and one undo restores every row', async ({ page: p }) => {
+  const initial = ['aaa111', 'bbb222', 'ccc333']
+  await replace(p, initial.join('\n'))
+  const lines = editor(p).locator('.cm-line')
+  await expect(lines).toHaveText(initial)
+  const [start, end] = await lines.evaluateAll((rows) =>
+    [rows[0], rows[2]].map((row, i) => {
+      const range = document.createRange()
+      range.selectNodeContents(row)
+      const rect = range.getBoundingClientRect()
+      return { x: i ? rect.right - 1 : rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    }),
+  )
+  await p.keyboard.down('Alt')
+  await p.mouse.move(start.x, start.y)
+  await p.mouse.down()
+  await p.mouse.move(end.x, end.y, { steps: 8 })
+  await p.mouse.up()
+  await p.keyboard.up('Alt')
+  await p.keyboard.press('x')
+  expect(await lines.allTextContents()).toEqual(['aaax', 'bbbx', 'cccx'])
+  await p.keyboard.press(mod + '+z')
+  await expect(lines).toHaveText(initial)
+})

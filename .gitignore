@@ -36,3 +36,6 @@ Thumbs.db
 .vscode/
 *.swp
 *.swo
+
+# Local regression reports include screenshots, traces, and machine-specific results.
+/artifacts/regression/

@@ -8,6 +8,12 @@ export default defineConfig({
   optimizeDeps: {
     include: [
       'typescript',
+      'smol-toml',
+      'jsonc-parser',
+      'yaml',
+      'fast-xml-parser',
+      'node-sql-parser/build/mysql',
+      'node-sql-parser/build/postgresql',
       '@lezer/markdown',
       '@lezer/python',
       '@lezer/java',
@@ -19,7 +25,14 @@ export default defineConfig({
       'prettier',
       'prettier/doc',
     ],
-    exclude: ['prettier-plugin-java', 'web-tree-sitter', '@wasm-fmt/gofmt'],
+    exclude: [
+      'prettier-plugin-java',
+      'web-tree-sitter',
+      'browser-basedpyright',
+      '@astral-sh/ruff-wasm-web',
+      '@wasm-fmt/gofmt',
+      '@wasm-fmt/clang-format',
+    ],
   },
   server: { port: 1420, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
   worker: { format: 'es' },

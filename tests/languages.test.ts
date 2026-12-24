@@ -189,3 +189,76 @@ describe('named types in the file structure', () => {
     expect(prop?.typeRef).toEqual({ path, from: node.from, to: node.to, name: node.name })
   })
 })
+
+describe('TypeScript project snapshots', () => {
+  it('resolves real paths, extends, nested projects and changed aliases without a restart', () => {
+    const body = 'import { current } from "weather/client"\ncurrent().'
+    const config = (target: string) =>
+      JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { 'weather/*': [target + '/*'] } } })
+    const service = new ScriptService(
+      new Map([
+        ['tsconfig.json', '{ // JSONC\n "extends":"./base.json", }'],
+        ['base.json', config('lib')],
+        ['src/main.ts', body],
+        ['lib/client.ts', 'export const current=()=>({sunny:1})'],
+        ['test/client.ts', 'export const current=()=>({rain:1})'],
+        ['app/tsconfig.json', config('../test')],
+        ['app/index.ts', body],
+      ]),
+    )
+    const labels = (path: string) => service.complete(path, body.length).map((o) => o.label)
+    expect(labels('src/main.ts')).toEqual(['sunny'])
+    expect(labels('app/index.ts')).toEqual(['rain'])
+    service.update('base.json', config('test'))
+    expect(labels('src/main.ts')).toEqual(['rain'])
+  })
+  it('reads declarations from dependency manifests and provides signature documentation', () => {
+    const body = 'import { parse } from "station"\nparse("abc", 2).'
+    const service = new ScriptService(
+      new Map([
+        ['node_modules/station/package.json', '{"types":"types/main.d.ts"}'],
+        [
+          'node_modules/station/types/main.d.ts',
+          '/** Load a reading */\nexport function parse(city:string,n:number): {temp:number}',
+        ],
+        ['main.ts', body],
+      ]),
+    )
+    expect(service.complete('main.ts', body.length).map((o) => o.label)).toContain('temp')
+    expect(service.hover('main.ts', body.lastIndexOf('parse'))).toContain('Load a reading')
+    const info = service.signature('main.ts', body.indexOf('2)'))!
+    expect(info.label.slice(...info.active!)).toContain('n: number')
+  })
+})
+
+describe('offline receiver resolution and basic diagnostics', () => {
+  it.each([
+    [
+      'model.cpp',
+      'struct User { void save(){} }; struct Report { void save(){} }; void main(){User u; Report r; u.save(); r.save();}',
+    ],
+    [
+      'model.rs',
+      'struct User; struct Report; impl User { fn save(&self){} } impl Report { fn save(&self){} } fn main(){let u=User; let r=Report; u.save(); r.save();}',
+    ],
+  ])('separates methods on distinct owners in %s', (path, text) => {
+    const index = new ProjectIndex()
+    index.update(path, text)
+    expect(index.get(path).issues).toEqual([])
+    expect(index.references(path, text.indexOf('save')).map((r) => r.from)).toEqual([
+      text.indexOf('u.save') + 2,
+    ])
+    expect(index.references(path, text.lastIndexOf('save')).map((r) => r.from)).toEqual([
+      text.lastIndexOf('save'),
+    ])
+  })
+  it('reports incomplete syntax and primitive Rust type mismatches', () => {
+    const index = new ProjectIndex()
+    for (const path of ['main.c', 'main.cpp']) {
+      index.update(path, 'int main() { int x = ; }')
+      expect(index.get(path).issues?.[0].code).toBe('syntax.invalid')
+    }
+    index.update('main.rs', 'fn main(){let x:i32="hello"; let y:bool=true; let z:u32=42;}')
+    expect(index.get('main.rs').issues).toMatchObject([{ expected: 'i32', actual: '&str' }])
+  })
+})

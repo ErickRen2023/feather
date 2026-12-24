@@ -114,6 +114,7 @@ export class MavenSession {
   wrappers: string[] = []
   installation: Installation | null = null
   trusted = false
+  trustPending = false
   projects: Build[] = []
   status: Reply['status'] | 'running' | 'idle' = 'idle'
   log: string[] = []
@@ -235,20 +236,26 @@ export class MavenSession {
     }
   }
   async trust() {
+    if (this.busy || this.trustPending || this.disposed) return
+    this.trustPending = true
+    this.notify()
     try {
       if (this.trusted) {
         await this.invoke({ kind: 'revoke' })
+        if (this.disposed) return
         this.trusted = false
         this.projects = []
         this.status = 'idle'
         this.log = []
         this.changed()
-        this.notify()
       } else if (await this.invoke<boolean>({ kind: 'trust' })) {
         await this.check(true)
       }
     } catch (e) {
-      this.fail(e)
+      if (!this.disposed) this.fail(e)
+    } finally {
+      this.trustPending = false
+      if (!this.disposed) this.notify()
     }
   }
   stop() {

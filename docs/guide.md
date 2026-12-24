@@ -51,11 +51,38 @@ Feather 在本机索引项目，提供代码补全、定义和引用跳转、分
 
 状态栏会显示保存进度。遇到磁盘文件已被外部修改、只读或写入失败时，编辑内容会留在标签页中，该文件的自动保存暂停。解决问题后点击状态栏重试或按 ⌘S。存在外部修改时，可在「快捷键」为「导出当前文件」设置组合键，用它导出副本，再重新打开磁盘文件进行比对。
 
-在 Feather 源码仓库根目录运行以下命令，可以用已安装的应用打开磁盘上的示例。此时保存会直接修改项目文件。
+## 从终端打开文件或目录
+
+`feather` 是 macOS 桌面版的可选终端命令。启动应用不会自动注册、修复或移除命令，也不会为此修改 Shell 配置。已发布的 beta-0.0.2 尚未包含这个功能。
+
+1. 将含命令行功能的 `Feather.app` 拖到「应用程序」并打开。
+2. 在菜单栏选择「Feather → 注册或修复 feather 命令…」，阅读提示后点击「注册命令」。操作仅对当前用户生效，无需管理员权限。点击「取消」会保留原有命令和 Shell 配置。
+3. 打开一个新终端，运行 `feather --help` 检查安装，或运行 `feather .` 打开当前目录。
 
 ```sh
-open -n /Applications/Feather.app --args "$PWD/examples/nimbus"
+feather .                         # 当前目录
+feather examples/nimbus           # 相对路径
+feather "$HOME/Projects/My App/main.py"
+feather -- -notes.txt             # 名称以短横线开头
+feather --help
 ```
+
+每次指定一个已存在的文件或目录。Feather 会在新窗口中打开它，保留其他窗口。直接运行 `feather` 会启动或激活应用。对磁盘文件的修改遵循自动保存设置。
+
+注册会在 `~/.local/bin/feather` 创建指向应用包内启动脚本的链接。若检测到其他同名命令，Feather 会保留原命令并提示冲突。
+
+若应用的 `PATH` 缺少 `~/.local/bin`，Feather 会根据 `SHELL` 选择一份配置，追加带有 `# Feather CLI (dev.feather.ide)` 标记的 PATH 设置。未设置 `SHELL` 时默认使用 zsh。
+
+| Shell | 使用的配置 |
+| --- | --- |
+| zsh | `$ZDOTDIR/.zshrc`，默认使用 `~/.zshrc` |
+| bash | 依次选择已有的 `~/.bash_profile`、`~/.bash_login` 或 `~/.profile`，均不存在时创建 `~/.bash_profile` |
+| sh | `~/.profile` |
+| fish | `$XDG_CONFIG_HOME/fish/conf.d/feather.fish`，默认使用 `~/.config/fish/conf.d/feather.fish` |
+
+如果提示链接已就绪但需要手动配置 PATH，可先运行 `~/.local/bin/feather --help` 检查链接。使用其他 Shell、配置文件是软链接或已有自定义 fish 脚本时，请自行将 `~/.local/bin` 加入对应 Shell 的 PATH。
+
+移动应用后如需更新链接，请从新位置打开应用，再次选择「Feather → 注册或修复 feather 命令…」并确认。卸载应用后，确认 `~/.local/bin/feather` 指向 Feather 应用包再移除该链接。若无需此目录，也可删除上述带标记的 PATH 配置段。
 
 ## 文件结构与长文件
 

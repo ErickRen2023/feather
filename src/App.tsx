@@ -17,6 +17,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
+  Play,
+  Pencil,
   Bookmark,
   BookmarkMinus,
   BookmarkPlus,
@@ -74,6 +76,8 @@ import { FileIcon, Tool } from './components/Icons'
 import { NavigationPopup } from './components/NavigationPopup'
 import { Sidebar, ResultRow } from './components/Sidebar'
 import { Finder, Modal, NewItem, BookmarkPicker, BookmarkNumbers } from './components/Dialogs'
+import { PythonOutput, PythonRename } from './components/Python'
+import { isPython } from './workspace/python'
 import { Preferences } from './components/Preferences'
 
 const GitPanel = lazy(() => import('./components/GitPanel'))
@@ -99,6 +103,8 @@ const wb = await startWorkbench()
 wb.trackCaret = initialSettings.trackCaret
 type Popup = 'entry' | 'project' | 'gutter' | 'new' | 'code' | 'tab'
 type Dialog =
+  | 'python'
+  | 'rename'
   | 'goRun'
   | 'go'
   | 'font'
@@ -118,6 +124,7 @@ const activities = [
 function Results() {
   const { results, issues, active: b, matches } = wb
   if (!results) return null
+  if (results === 'python') return wb.python ? <PythonOutput wb={wb} py={wb.python} /> : null
   const other = wb.go?.problems.filter((p) => p.path !== b?.path) ?? []
   const title =
     results === 'issues'
@@ -144,9 +151,14 @@ function Results() {
                 <button
                   key={i}
                   className="issue"
+                  data-severity={issue.severity}
                   onClick={() => void wb.open(b.path, { ...issue, path: b.path })}
                 >
-                  <CircleX size={15} />
+                  {issue.severity === 'warning' ? (
+                    <TriangleAlert size={15} role="img" aria-label={tr('problems.warning')} />
+                  ) : (
+                    <CircleX size={15} role="img" aria-label={tr('problems.error')} />
+                  )}
                   <span className="truncate">{issue.message}</span>
                   <small>{tr('status.line', { line: lineInfo(b.text, issue.from).number })}</small>
                 </button>
@@ -158,16 +170,16 @@ function Results() {
                 title={problem.path}
                 onClick={() => void wb.go?.goTo(problem).catch((e) => wb.alert(e))}
               >
-                <CircleX size={15} />
+                <CircleX size={15} role="img" aria-label={tr('problems.error')} />
                 <span className="truncate">{problem.message}</span>
                 <small>
                   {problem.path}:{problem.line}:{problem.column}
                 </small>
               </button>
             ))}
-            {!issues.length && !other.length && (
+            {((!issues.length && !other.length) || wb.check !== 'ready') && (
               <div className="side-note">
-                <CircleCheck size={15} /> {tr('problems.none')}
+                {wb.check === 'ready' && <CircleCheck size={15} />} {wb.checkLabel}
               </div>
             )}
           </>
@@ -212,7 +224,7 @@ function Empty({
     </div>
   )
 }
-function Status({ settings, configure }: { settings: Settings; configure: () => void }) {
+function Status({ settings, configure }: { settings: Settings; configure: (python?: boolean) => void }) {
   const b = wb.active
   return (
     <footer className="status">
@@ -286,8 +298,22 @@ function Status({ settings, configure }: { settings: Settings; configure: () => 
       {b && (
         <>
           <span>{tr('status.position', { line: wb.cursor.line, column: wb.cursor.col })}</span>
-          <button onClick={configure}>
-            {tr('status.spaces')} {settings.indent}
+          {isPython(b.path) && wb.python && (
+            <button
+              onClick={() => configure(true)}
+              title={
+                wb.python.error ||
+                (wb.python.missing
+                  ? tr('py.missing')
+                  : (wb.python.runtime?.interpreter ?? tr('py.settings')))
+              }
+            >
+              {(wb.python.missing || wb.python.error) && <TriangleAlert size={14} />}
+              {wb.python.label}
+            </button>
+          )}
+          <button onClick={() => configure(isPython(b.path) && !!wb.python)}>
+            {tr('status.spaces')} {wb.indent(b.path, settings)}
           </button>
           <span>UTF-8{b.original.startsWith('\uFEFF') ? ' BOM' : ''}</span>
           <span>{b.original.includes('\r\n') ? 'CRLF' : 'LF'}</span>
@@ -315,6 +341,7 @@ export default function App() {
     group?: Pane
     tab?: Buffer
   } | null>(null)
+  const [renameAt, setRenameAt] = useState(0)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [confirm, setConfirm] = useState<Confirmation | null>(null)
   const [query, setQuery] = useState('')
@@ -418,9 +445,13 @@ export default function App() {
   function choose(source: OpenSource = 'project') {
     if (wb.busy) return
     protect(async () => {
+      if (wb.busy) return
+      // The picker and directory scan can outlive the save prompt. Keep the
+      // outgoing workspace unchanged until the new one is ready or cancelled.
+      wb.busy = true
+      wb.notify()
       try {
         await wb.git.flush()
-        wb.busy = true
         const project = await chooseStorage(source)
         if (project) {
           await wb.load(project)
@@ -431,6 +462,8 @@ export default function App() {
         wb.alert(e)
       } finally {
         wb.busy = false
+        wb.notify()
+        requestAnimationFrame(() => wb.editor?.focus())
       }
     })
   }
@@ -589,12 +622,16 @@ export default function App() {
     return true
   }
   const nativeAction = useEffectEvent((action: string) => {
-    if (dialog || confirm) return
+    if (dialog || confirm || wb.busy) return
     if (action === 'drop') choose(action)
     else if (Object.hasOwn(commands, action)) run(action as Action)
   })
   useEffect(() => {
     const flush = () => void wb.flushAutoSave()
+    const checkPython = () => {
+      if (wb.python?.runtime || wb.python?.projectVenv) void wb.python.discover()
+    }
+    window.addEventListener('focus', checkPython)
     const onVisibility = () => {
       if (document.hidden) flush()
     }
@@ -602,6 +639,7 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       window.removeEventListener('blur', flush)
+      window.removeEventListener('focus', checkPython)
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [])
@@ -647,7 +685,7 @@ export default function App() {
     keymap: settings.keymap,
     wheelZoom: settings.wheelZoom,
     run,
-    blocked: !!(confirm || dialog || popup || wb.candidates),
+    blocked: !!(wb.busy || confirm || dialog || popup || wb.candidates),
     escape() {
       if (document.querySelector('.binding-editor, .prefs [role="combobox"][aria-expanded="true"]'))
         return false
@@ -800,6 +838,8 @@ export default function App() {
   return (
     <div
       className={'app' + (dragging ? ' resizing' : '')}
+      inert={wb.busy}
+      aria-busy={wb.busy}
       data-theme={baseTheme(settings)}
       onPointerDownCapture={(e) => {
         if (!(e.target as Element).closest('.navigation-popup')) wb.dismissCandidates()
@@ -1000,7 +1040,7 @@ export default function App() {
           {pending}　{tr('keymap.waiting')}
         </div>
       )}
-      <Status settings={settings} configure={() => setDialog('settings')} />
+      <Status settings={settings} configure={(python) => setDialog(python ? 'python' : 'settings')} />
       {wb.candidates && <NavigationPopup wb={wb} list={wb.candidates} />}
       {popup && (
         <div
@@ -1085,6 +1125,44 @@ export default function App() {
                     () => run('format'),
                     shortcut('format'),
                   )}
+                {b && wb.python && isPython(b.path) && !b.library && (
+                  <>
+                    {menuItem(
+                      <TextAlignStart />,
+                      tr('py.organize'),
+                      () => void wb.python?.format(b, true).catch((e) => wb.alert(e)),
+                    )}
+                    {menuItem(<Pencil />, tr('py.rename'), () => {
+                      setRenameAt(popup.pos ?? 0)
+                      setDialog('rename')
+                    })}
+                    {wb.issues
+                      .filter(
+                        (d) => d.fix && popup.pos != null && d.from <= popup.pos && d.to >= popup.pos,
+                      )
+                      .map((d, i) => (
+                        <div key={i}>{menuItem(<Pencil />, d.fix!.label, () => wb.quickFix(b, d))}</div>
+                      ))}
+                    {menuItem(<Gear />, tr('py.settings'), () => setDialog('python'))}
+                    {wb.python.native &&
+                      (['file', 'pytest', 'unittest'] as const).map((a) => (
+                        <div key={a}>
+                          {menuItem(
+                            <Play />,
+                            tr(`py.run.${a}`),
+                            () => (wb.python?.runtime ? void wb.python.run(a) : setDialog('python')),
+                            undefined,
+                            wb.python?.busy ||
+                              wb.python?.status === 'running' ||
+                              (a === 'file' && b.path.endsWith('.pyi')),
+                          )}
+                        </div>
+                      ))}
+                    {wb.python.status !== 'idle' &&
+                      menuItem(<PanelBottom />, tr('py.output'), () => wb.showResults('python'))}
+                    <hr />
+                  </>
+                )}
                 {menuItem(
                   <Scissors />,
                   tr('edit.cut'),
@@ -1210,7 +1288,12 @@ export default function App() {
           />
         </Suspense>
       )}
-      {(dialog === 'settings' || dialog === 'font' || dialog === 'go' || dialog === 'goRun') && (
+      {dialog === 'rename' && <PythonRename wb={wb} pos={renameAt} close={dismiss} />}
+      {(dialog === 'python' ||
+        dialog === 'settings' ||
+        dialog === 'font' ||
+        dialog === 'go' ||
+        dialog === 'goRun') && (
         <Preferences
           wb={wb}
           initialPage={dialog === 'settings' ? 'general' : dialog}
@@ -1258,7 +1341,8 @@ export default function App() {
           </div>
         </Modal>
       )}
-      {wb.message && (
+      {wb.busy && <div className="toast">{tr('status.loading')}</div>}
+      {!wb.busy && wb.message && (
         <button
           role="status"
           className="toast"

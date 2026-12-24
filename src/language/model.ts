@@ -6,6 +6,7 @@ export function sourceLabel(path: string) {
     const [, kind, , ...tail] = path.split('/')
     return [kind === 'sdk' ? 'Go SDK' : 'Go Modules', ...tail].join('/')
   }
+  if (path.startsWith('py:/')) return 'Python/' + path.slice(4)
   return path
 }
 export const ext = (path: string) => fileName(path).split('.').pop()!.toLowerCase()
@@ -14,7 +15,7 @@ const families: Record<string, string> = {}
 for (const [family, suffixes] of Object.entries({
   md: 'md markdown mkd',
   js: 'ts tsx js jsx mjs cjs mts cts',
-  cpp: 'c cc cpp cxx h hpp hxx hh',
+  cpp: 'c cc cpp c++ cxx ino h hpp hxx hh',
   py: 'py pyw pyi',
   java: 'java',
   go: 'go',
@@ -35,18 +36,50 @@ export type SymbolInfo = Location & {
   owner?: string
   qualifiers?: string[]
 }
-export type Suggestion = { label: string; type: string; detail?: string; boost?: number }
-export type Issue = { from: number; to: number; message: string; severity: 'error' | 'warning' }
+export type Edit = { from: number; to: number; insert: string }
+export type Signature = { label: string; active?: [number, number]; documentation?: string }
+export type Suggestion = {
+  label: string
+  type: string
+  detail?: string
+  boost?: number
+  info?: string
+  insert?: string
+  extra?: Edit[]
+}
+export type PythonEnvironment = {
+  version?: string
+  files: Record<string, string>
+  modules: string[]
+  partial?: boolean
+}
+export type CheckState = 'off' | 'checking' | 'ready' | 'failed' | 'partial'
+export type Issue = {
+  from: number
+  to: number
+  message: string
+  severity: 'error' | 'warning'
+  fix?: { label: string; edits: Edit[] }
+}
 // Cache language-neutral data in the worker and translate when presenting diagnostics.
-export type JavaProblem = Omit<Issue, 'message'> &
-  ({ code: 'java.syntax' } | { code: 'java.incompatible'; actual: string; expected: string })
+export type LocalProblem = Omit<Issue, 'message'> &
+  (
+    | { code: 'java.syntax' | 'syntax.invalid' }
+    | { code: 'java.incompatible'; actual: string; expected: string }
+  )
 export type RequestMap = {
   related: import('./related').RelatedHit[]
   resolve: SymbolInfo | undefined
   definition: Location[]
   references: Location[]
   complete: Suggestion[]
-  inspect: { symbols: SymbolInfo[]; issues: (Issue | JavaProblem)[] }
+  signature: Signature | undefined
+  highlight: Location[]
+  rename: { path: string; before: string; edits: Edit[] }[]
+  source: string | undefined
+  format: string
+  organize: string
+  inspect: { check?: CheckState; symbols: SymbolInfo[]; issues: (Issue | LocalProblem)[] }
   outline: SymbolInfo[]
   hover: string
   symbols: SymbolInfo[]

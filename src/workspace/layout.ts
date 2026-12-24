@@ -9,7 +9,10 @@ export type Pane = {
   tabs: Buffer[]
   active?: Buffer
   view?: EditorView
-  positions: Map<Buffer, { state: EditorState; top: number; left: number }>
+  positions: Map<
+    Buffer,
+    { state: EditorState; scroll: ReturnType<EditorView['scrollSnapshot']> | undefined }
+  >
 }
 export type Layout =
   | Pane
@@ -20,6 +23,11 @@ export type Layout =
       first: Layout
       second: Layout
     }
+
+// A pixel offset applied before the new view measures its lines can drift.
+export function editorPosition(view: EditorView) {
+  return { state: view.state, scroll: view.scrollSnapshot() }
+}
 
 export function pane(b?: Buffer): Pane {
   return { id: ++serial, tabs: b ? [b] : [], active: b, positions: new Map() }

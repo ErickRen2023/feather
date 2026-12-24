@@ -72,7 +72,15 @@ impl Lsp {
         }
         if !matches!(
             query.operation.as_str(),
-            "diagnostics" | "definition" | "implementation" | "references" | "organize"
+            "diagnostics"
+                | "definition"
+                | "implementation"
+                | "references"
+                | "organize"
+                | "hover"
+                | "completion"
+                | "signatureHelp"
+                | "documentHighlight"
         ) {
             return Err(tr("file.invalidPath").into());
         }
@@ -266,7 +274,11 @@ impl Session {
                 "capabilities":{
                     "general":{"positionEncodings":["utf-16"]},
                     "workspace":{"workspaceEdit":{"documentChanges":true}},
-                    "textDocument":{"diagnostic":{}, "codeAction":{"codeActionLiteralSupport":{
+                    "textDocument":{"diagnostic":{},
+                        "hover":{"contentFormat":["plaintext"]},
+                        "completion":{"completionItem":{"snippetSupport":false,"documentationFormat":["plaintext"]}},
+                        "signatureHelp":{"signatureInformation":{"parameterInformation":{"labelOffsetSupport":true}}},
+                        "codeAction":{"codeActionLiteralSupport":{
                         "codeActionKind":{"valueSet":["source.organizeImports"]}
                     }}}
                 },
@@ -433,7 +445,12 @@ impl Session {
                     params["context"] = json!({"includeDeclaration":false});
                 }
                 let results = self.request(&format!("textDocument/{operation}"), params)?;
-                self.targets(root, module, results)
+                match operation {
+                    "completion" | "hover" | "signatureHelp" | "documentHighlight" => {
+                        Ok(json!({"result":results}))
+                    }
+                    _ => self.targets(root, module, results),
+                }
             }
         }
     }

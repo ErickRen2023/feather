@@ -668,6 +668,9 @@ main {
 .discard {
   color: var(--red);
 }
+.issue[data-severity='warning'] svg {
+  color: var(--yellow);
+}
 .issue small {
   margin-left: auto;
 }
@@ -1244,4 +1247,65 @@ main {
 .cm-go-actions .go-launch:hover {
   background: var(--hover);
   border-radius: 3px;
+}
+.breadcrumb .check-code.pending {
+  color: var(--muted);
+}
+.python-settings,
+.python-settings label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+form.python-settings {
+  padding: 18px;
+}
+.python-settings textarea {
+  resize: vertical;
+  padding: 8px;
+  background: var(--editor);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.python-settings .prefs-row {
+  flex-wrap: wrap;
+}
+.python-venv {
+  display: grid;
+  gap: 6px;
+  border-left: 2px solid var(--accent);
+  padding: 6px 12px;
+}
+.python-venv small {
+  color: var(--muted);
+  line-height: 1.5;
+}
+.python-settings .prefs-row > button {
+  padding: 5px 10px;
+}
+.python-settings .prefs-row .primary {
+  color: #fff;
+  background: var(--primary);
+}
+.python-settings .prefs-row .primary:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+.python-settings summary {
+  cursor: pointer;
+  margin-block: 10px;
+}
+.python-log {
+  padding: 8px 16px;
+  font: 12px/1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.python-log button {
+  color: var(--blue);
+  white-space: inherit;
+  text-align: left;
+  padding: 0;
+  font: inherit;
 }

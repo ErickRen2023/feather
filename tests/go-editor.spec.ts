@@ -152,6 +152,29 @@ test('autosave is idempotent and package formatting preserves nested modules and
   }
 })
 
+test('Go module formatting preserves the same BOM and CRLF for closed and open files', async ({
+  page,
+}) => {
+  const f = await mount(page, {
+    'main.go': '\uFEFFpackage main\r\nfunc main(){}\r\n',
+    'helper.go': '\uFEFFpackage main\r\nconst   other=23\r\n',
+  })
+  try {
+    await expect(page.getByRole('tab', { selected: true })).toContainText('main.go')
+    await page.locator('button.tree-row.root-row').click({ button: 'right' })
+    await page.getByRole('button', { name: 'Go Fmt 模块', exact: true }).click()
+    await expect.poll(() => f.read('helper.go')).toBe('\uFEFFpackage main\r\n\r\nconst other = 23\r\n')
+    await expect.poll(() => f.read()).toBe('\uFEFFpackage main\r\n\r\nfunc main() {}\r\n')
+    await tree(page, 'helper.go').click()
+    await expect(code(page)).toContainText('const other = 23')
+    await code(page).focus()
+    await page.keyboard.press(mod + '+z')
+    await expect(code(page)).toContainText('const   other=23')
+  } finally {
+    await f.close()
+  }
+})
+
 test('gopls unsaved diagnostics, implementation picker, standard library, history, platform dimming and gutters', async ({
   page,
 }) => {
@@ -423,6 +446,23 @@ test('Go selectors follow promoted fields and methods but respect a shadowing fi
       await expect(page.locator('.tab.active')).toContainText('main.go')
       await expect(page.locator('.status')).toContainText('行 4')
     }
+  } finally {
+    await f.close()
+  }
+})
+
+test('gopls assists unsaved Go selectors in the editor', async ({ page }) => {
+  const f = await mount(page, { 'main.go': 'package main\nfunc main(){}\n' })
+  try {
+    const source = 'package main\nimport "strings"\nfunc main(){ _ = strings.'
+    await replace(page, source + 'ToUp')
+    await page.keyboard.type('p')
+    await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('ToUpper', { timeout: 18000 })
+    await page.keyboard.press('Escape')
+    await replace(page, source + 'ToUpper("city") }')
+    await code(page).getByText('ToUpper', { exact: true }).hover()
+    await expect(page.locator('.signature')).toContainText('returns', { timeout: 18000 })
+    expect(f.read()).not.toContain('ToUpper')
   } finally {
     await f.close()
   }

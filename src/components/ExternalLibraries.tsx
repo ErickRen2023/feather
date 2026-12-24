@@ -14,6 +14,7 @@ import {
 import { library, type LibraryEntry } from '../language/java'
 import type { Dependency, GoSession } from '../workspace/go'
 import type { Workbench } from '../workspace/workbench'
+import { PythonLibraries } from './Python'
 import { Branch } from './TreeBranch'
 import { tr } from '../i18n'
 
@@ -138,9 +139,10 @@ export function ExternalLibraries({ wb }: { wb: Workbench }) {
     [wb, project, project.entries, wb.libraryRevision, wb.pluginEnabled('Main.java')],
   )
   const go = wb.go?.trusted && wb.go.modules.length ? wb.go : undefined
-  if (!modules && !go) return null
+  if (!modules && !go && !wb.python?.runtime) return null
   return (
     <Branch title={tr('libraries.title')} icon={<Library size={16} />} key={project.nativeId}>
+      {wb.python?.runtime && <PythonLibraries wb={wb} py={wb.python} />}
       {modules && (
         <div key={'java-' + wb.libraryRevision}>
           {modules.length > 1 ? (

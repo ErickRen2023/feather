@@ -1,0 +1,61 @@
+#!/bin/sh
+# macOS launcher. Resolve the installed link, not the caller's working directory.
+set -eu
+
+usage() {
+    printf '%s\n' 'Usage: feather [--] [file-or-directory]' 'Examples: feather .     feather "src/main.py"'
+}
+
+case "${1-}" in
+    -h|--help) usage; exit 0 ;;
+    --) shift; if [ "$#" -eq 0 ]; then usage >&2; exit 2; fi ;;
+    -*) usage >&2; exit 2 ;;
+esac
+if [ "$#" -gt 1 ]; then
+    usage >&2
+    exit 2
+fi
+
+# On macOS, open can misdecode UTF-8 in inherited environment variables.
+# Pass the paths used for registration explicitly so CLI and direct launches
+# share one home directory and the same shell configuration.
+open_feather() {
+    for setting in "HOME=${HOME-}" "CFFIXED_USER_HOME=${CFFIXED_USER_HOME-}" \
+        "ZDOTDIR=${ZDOTDIR-}" "XDG_CONFIG_HOME=${XDG_CONFIG_HOME-}" \
+        "SHELL=${SHELL-}" "PATH=${PATH-}"; do
+        if [ -n "${setting#*=}" ]; then
+            set -- --env "$setting" "$@"
+        fi
+    done
+    exec /usr/bin/open "$@"
+}
+
+launcher=$0
+if [ -L "$launcher" ]; then
+    launcher=$(/usr/bin/readlink "$launcher")
+fi
+app=${launcher%/Contents/Resources/feather-cli/feather}
+if [ "$app" = "$launcher" ] || [ ! -x "$app/Contents/MacOS/feather" ]; then
+    printf '%s\n' 'feather: Open Feather.app and choose Feather > Install or Repair feather Command…' >&2
+    exit 1
+fi
+if [ "$#" -eq 0 ]; then
+    open_feather "$app"
+fi
+if [ ! -d "$1" ] && [ ! -f "$1" ]; then
+    printf 'feather: Not a file or directory: %s\n' "$1" >&2
+    exit 1
+fi
+
+if [ ! -r "$1" ] || { [ -d "$1" ] && [ ! -x "$1" ]; }; then
+    printf 'feather: Permission denied: %s\n' "$1" >&2
+    exit 1
+fi
+
+# Launch Services does not preserve the caller's working directory. A new
+# process also ensures --args is delivered when another project is open.
+case "$1" in
+    /*) target=$1 ;;
+    *) target=$PWD/$1 ;;
+esac
+open_feather -n "$app" --args "$target"

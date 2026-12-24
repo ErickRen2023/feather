@@ -70,36 +70,86 @@ function memberType(node: ts.TypeNode): ts.EntityName | undefined {
 
 export class ScriptService {
   private files = new Map<string, { version: number; snapshot: ts.IScriptSnapshot }>()
-  private service: ts.LanguageService
+  private services = new Map<string, ts.LanguageService>()
   private version = 0
   constructor(contents: Map<string, string>) {
     for (const [name, text] of Object.entries(declarations))
       this.store(name.slice(name.lastIndexOf('/')), text)
     for (const [path, text] of contents) this.update(path, text)
-    this.service = ts.createLanguageService({
-      getCompilationSettings: () => options,
+  }
+  private read = (name: string) => {
+    const snapshot = this.files.get(name)?.snapshot
+    return snapshot?.getText(0, snapshot.getLength())
+  }
+  private project(path: string) {
+    const exists = (file: string) => this.files.has(file)
+    const dir = (root + path).slice(0, (root + path).lastIndexOf('/'))
+    const candidates = ['tsconfig.json', 'jsconfig.json'].map(
+      (name) => ts.findConfigFile(dir, exists, name) ?? '',
+    )
+    const config = candidates.sort((a, b) => b.length - a.length)[0]
+    const existing = this.services.get(config)
+    if (existing) return existing
+    let compiler = options
+    if (config) {
+      const base = config.slice(0, config.lastIndexOf('/'))
+      const parsed = ts.parseConfigFileTextToJson(config, this.read(config)!)
+      if (!parsed.error) {
+        // Resolve extends and relative paths with the same in-memory snapshots as
+        // the editor. Never consult the host filesystem or load compiler plugins.
+        const { options: configured } = ts.parseJsonConfigFileContent(
+          parsed.config,
+          {
+            fileExists: exists,
+            readFile: this.read,
+            useCaseSensitiveFileNames: true,
+            readDirectory: () => [],
+          },
+          base,
+          {},
+          config,
+        )
+        compiler = {
+          ...options,
+          paths: undefined,
+          baseUrl: undefined,
+          ...configured,
+          noEmit: true,
+          allowJs: true,
+        }
+      }
+    }
+    const service = ts.createLanguageService({
+      getCompilationSettings: () => compiler,
       getProjectVersion: () => String(this.version),
       getScriptFileNames: () =>
-        [...this.files.keys()].filter((p) => p.startsWith(root) && family(p) === 'js'),
+        [...this.files.keys()].filter(
+          (p) => p.startsWith(root) && !p.startsWith(root + 'node_modules/') && family(p) === 'js',
+        ),
       getScriptVersion: (p) => String(this.files.get(p)?.version ?? 0),
       getScriptSnapshot: (p) => this.files.get(p)?.snapshot,
       getCurrentDirectory: () => root,
       getDefaultLibFileName: () => '/lib.es2024.d.ts',
       fileExists: (p) => this.files.has(p),
-      readFile: (p) => {
-        const file = this.files.get(p)
-        return file?.snapshot.getText(0, file.snapshot.getLength())
-      },
+      readFile: this.read,
     })
+    this.services.set(config, service)
+    return service
   }
   private store(name: string, text: string) {
     this.files.set(name, { version: ++this.version, snapshot: ts.ScriptSnapshot.fromString(text) })
   }
   update(path: string, text: string) {
-    if (family(path) === 'js' || family(path) === 'json') this.store(root + path, text)
+    if (family(path) !== 'js' && family(path) !== 'json') return
+    if (this.read(root + path) === text) return
+    if (family(path) === 'json' || !this.files.has(root + path)) {
+      for (const service of this.services.values()) service.dispose()
+      this.services.clear()
+    }
+    this.store(root + path, text)
   }
   outline(path: string, symbols: SymbolInfo[]): SymbolInfo[] {
-    const program = this.service.getProgram()
+    const program = this.project(path).getProgram()
     const source = program?.getSourceFile(root + path)
     if (!program || !source) return symbols
     const checker = program.getTypeChecker()
@@ -145,8 +195,9 @@ export class ScriptService {
     return [...entries.values()]
   }
   private usages(fileName: string, pos: number) {
-    const groups = this.service.findReferences(fileName, pos) ?? []
-    const program = this.service.getProgram()
+    const service = this.project(fileName.slice(root.length))
+    const groups = service.findReferences(fileName, pos) ?? []
+    const program = service.getProgram()
     const imports = new Map<string, ts.Statement[]>()
     // A renamed import can occur in both the original and the alias group.
     // isDefinition is optional when the lookup starts at a call site.
@@ -171,7 +222,7 @@ export class ScriptService {
   locations(path: string, pos: number, references: boolean): Location[] {
     const hits = references
       ? this.usages(root + path, pos)
-      : this.service.getDefinitionAtPosition(root + path, pos)
+      : this.project(path).getDefinitionAtPosition(root + path, pos)
     return (hits ?? [])
       .filter((h) => h.fileName.startsWith(root))
       .map((h) => ({
@@ -181,7 +232,7 @@ export class ScriptService {
       }))
   }
   implementations(path: string, pos: number): Location[] {
-    return (this.service.getImplementationAtPosition(root + path, pos) ?? [])
+    return (this.project(path).getImplementationAtPosition(root + path, pos) ?? [])
       .filter((h) => h.fileName.startsWith(root))
       .map((h) => ({
         path: h.fileName.slice(root.length),
@@ -190,7 +241,7 @@ export class ScriptService {
       }))
   }
   complete(path: string, pos: number): Suggestion[] {
-    const suggestions = this.service.getCompletionsAtPosition(root + path, pos, {
+    const suggestions = this.project(path).getCompletionsAtPosition(root + path, pos, {
       includeCompletionsForModuleExports: false,
       includeCompletionsWithInsertText: false,
     })
@@ -212,15 +263,48 @@ export class ScriptService {
     }))
   }
   hover(path: string, pos: number) {
-    const info = this.service.getQuickInfoAtPosition(root + path, pos)
-    return info ? ts.displayPartsToString(info.displayParts) : ''
+    const info = this.project(path).getQuickInfoAtPosition(root + path, pos)
+    return info
+      ? [ts.displayPartsToString(info.displayParts), ts.displayPartsToString(info.documentation)]
+          .filter(Boolean)
+          .join('\n\n')
+      : ''
+  }
+  highlight(path: string, pos: number) {
+    const name = root + path
+    return (this.project(path).getDocumentHighlights(name, pos, [name]) ?? []).flatMap((group) =>
+      group.highlightSpans.map(({ textSpan }) => ({
+        path,
+        from: textSpan.start,
+        to: textSpan.start + textSpan.length,
+      })),
+    )
+  }
+  signature(path: string, pos: number): import('./model').Signature | undefined {
+    const help = this.project(path).getSignatureHelpItems(root + path, pos, undefined)
+    const item = help?.items[help.selectedItemIndex]
+    if (!help || !item) return
+    const display = ts.displayPartsToString
+    let label = display(item.prefixDisplayParts),
+      active: [number, number] | undefined
+    item.parameters.forEach((param, i) => {
+      if (i) label += display(item.separatorDisplayParts)
+      const from = label.length
+      label += display(param.displayParts)
+      if (i === help.argumentIndex) active = [from, label.length]
+    })
+    return {
+      label: label + display(item.suffixDisplayParts),
+      active,
+      documentation: display(item.documentation),
+    }
   }
   issues(path: string): Issue[] {
     const name = root + path
-    const syntax = this.service.getSyntacticDiagnostics(name)
+    const syntax = this.project(path).getSyntacticDiagnostics(name)
     const diagnostics = syntax.length
       ? syntax
-      : this.service
+      : this.project(path)
           .getSemanticDiagnostics(name)
           .filter((d) => ![2307, 2792, 7016, 7026, 2580, 2591, 2875].includes(d.code))
     return diagnostics.slice(0, 80).map((d) => ({

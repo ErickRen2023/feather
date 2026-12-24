@@ -1,4 +1,7 @@
+import { ScriptTypes } from './scriptTypes'
+import { encode, normalized } from './text'
 import { tr } from '../i18n'
+import { isolateHistory } from '@codemirror/commands'
 import { Text, type ChangeSet } from '@codemirror/state'
 import {
   type Bookmark,
@@ -8,19 +11,39 @@ import {
   remapBookmarks,
   orderMarks,
 } from './bookmarks'
+import { PythonSession, isPython } from './python'
+import { applyEdits } from '../language/protocol'
 import { GoSession, type Target } from './go'
 import { MavenSession, isPom } from './maven'
 import { GitSession } from './git'
 import { pluginFor } from '../language/plugins'
 import { Transaction } from '@codemirror/state'
 import type { ViewUpdate } from '@codemirror/view'
-import { detach, leaves, pane, prune, split, type Layout, type Pane, type Edge } from './layout'
+import { formatChanges } from '../language/format'
+import {
+  detach,
+  editorPosition,
+  leaves,
+  pane,
+  prune,
+  split,
+  type Layout,
+  type Pane,
+  type Edge,
+} from './layout'
 import { CaretHistory, mirrored, navigating, place, type Place } from './history'
 import { closeHoverTooltips, EditorView } from '@codemirror/view'
 import { setDiagnostics } from '@codemirror/lint'
 import { LanguageClient } from '../language/client'
 import { analyzeJava, type JavaSource } from '../language/java'
-import { fileName, parent, type Issue, type Location, type SymbolInfo } from '../language/model'
+import {
+  fileName,
+  parent,
+  type CheckState,
+  type Issue,
+  type Location,
+  type SymbolInfo,
+} from '../language/model'
 import { exampleStorage, firstTabs, mainFile, MAX_SIZE, type Storage } from './storage'
 
 export type Buffer = {
@@ -36,7 +59,7 @@ export type Buffer = {
   context?: string
 }
 export type Panel = 'project' | 'search' | 'structure' | 'bookmarks'
-export type ResultPanel = 'issues' | 'references' | 'definitions' | 'related'
+export type ResultPanel = 'python' | 'issues' | 'references' | 'definitions' | 'related'
 export type NavigationCandidates = {
   kind: 'references' | 'definitions' | 'related'
   name: string
@@ -44,17 +67,11 @@ export type NavigationCandidates = {
   hits: import('../language/related').RelatedHit[]
 }
 
-const normalized = (raw: string) => raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+export { encode }
 export const dirty = (buffer: Buffer) => buffer.text !== buffer.saved
 const AUTO_SAVE_DELAY = 500
-export function encode(buffer: Buffer) {
-  return (
-    (buffer.original.startsWith('\uFEFF') ? '\uFEFF' : '') +
-    (buffer.original.includes('\r\n') ? buffer.text.replace(/\n/g, '\r\n') : buffer.text)
-  )
-}
 const isText =
-  /(\.(jsx?|mjs|cjs|[cm]?ts|tsx|py[wi]?|java|rs|go|c|h|hpp|cpp|cc|cxx|rb|php|kt|kts|cs|scala|vue|svelte|swift|json|jsonc|xml|css|scss|html?|ya?ml|sql|sh|toml|md|markdown|mkd|txt|lua|dart|zig|properties)|Dockerfile|Makefile|\.gitignore)$/i
+  /(\.(jsx?|mjs|cjs|[cm]?ts|tsx|py[wi]?|java|rs|go|c|h|hpp|cpp|cc|cxx|rb|php|kt|kts|cs|scala|vue|svelte|swift|json|jsonc|xml|mysql|xsl|xsd|svg|map|css|scss|html?|ya?ml|sql|sh|toml|md|markdown|mkd|txt|lua|dart|zig|properties)|Dockerfile|Makefile|\.gitignore)$/i
 export function point(path: string, from = 0): Location {
   return { path, from, to: from }
 }
@@ -93,6 +110,19 @@ export class Workbench {
     this.listeners.forEach((cb) => cb())
   }
   git!: GitSession
+  python?: PythonSession
+  indent(
+    path: string,
+    settings: Pick<import('../editor/settings').Settings, 'indent' | 'languageIndents'>,
+  ) {
+    if (this.python && isPython(path)) return this.python.settings.indent
+    const plugin = pluginFor(path)
+    return (plugin && settings.languageIndents[plugin.id]) || settings.indent
+  }
+  private startPython() {
+    this.python?.dispose()
+    this.python = this.pluginEnabled('main.py') ? new PythonSession(this) : undefined
+  }
   go?: GoSession
   private startGo() {
     this.go?.dispose()
@@ -104,6 +134,8 @@ export class Workbench {
   isReadOnly(path: string) {
     return (
       path.startsWith('go:/') ||
+      path.startsWith('py:/') ||
+      this.scriptTypes?.files.has(path) ||
       !!this.project.entries.find((e) => e.path === path)?.readOnly ||
       (path.endsWith('.go') && path.split('/').includes('vendor') && !!this.go?.detected)
     )
@@ -139,6 +171,7 @@ export class Workbench {
   }
   project: Storage
   client!: LanguageClient
+  scriptTypes!: ScriptTypes
   tabs: Buffer[] = []
   current = pane()
   layout: Layout = this.current
@@ -156,6 +189,16 @@ export class Workbench {
   documents = new Map<string, string>()
   expanded = new Set<string>()
   bookmarks: Bookmark[] = []
+  check: CheckState = 'off'
+  get checkLabel() {
+    return tr(
+      this.check === 'ready'
+        ? this.issues.length
+          ? 'problems.view'
+          : 'problems.none'
+        : `check.${this.check}`,
+    )
+  }
   issues: Issue[] = []
   symbols: SymbolInfo[] = []
   matches: Location[] = []
@@ -201,8 +244,13 @@ export class Workbench {
   }
   setPlugins(disabled: string[]) {
     const java = this.pluginEnabled('Main.java')
+    const py = this.pluginEnabled('main.py')
     const go = this.pluginEnabled('main.go')
     this.disabledPlugins = disabled
+    if (py !== this.pluginEnabled('main.py')) {
+      this.startPython()
+      this.invalidateLibraries('python')
+    }
     if (go !== this.pluginEnabled('main.go')) {
       this.startGo()
       this.invalidateLibraries('go')
@@ -217,6 +265,7 @@ export class Workbench {
     // disabled declarations from imported types, completion and global symbols.
     this.client.dispose()
     this.client = new LanguageClient()
+    this.scriptTypes = new ScriptTypes(this.project, this.client)
     for (const [path, text] of this.documents) this.sendDocument(path, text)
     if (this.editor) this.editor.dispatch(setDiagnostics(this.editor.state, []))
     this.inspect(0)
@@ -241,6 +290,7 @@ export class Workbench {
     this.associated = undefined
     this.startMaven()
     this.startGo()
+    this.startPython()
     this.git = new GitSession(
       project,
       () => {
@@ -273,6 +323,7 @@ export class Workbench {
     )
     this.client?.dispose()
     this.client = new LanguageClient()
+    this.scriptTypes = new ScriptTypes(this.project, this.client)
     const init = this.generation
     if (project.mode === 'example') {
       for (const path of firstTabs) {
@@ -371,12 +422,16 @@ export class Workbench {
       }
       this.dismissCandidates()
       this.analysis++
-      if (!source) this.go?.invalidate()
+      if (!source) {
+        this.go?.invalidate()
+        if (this.python?.detected || this.python?.runtime) void this.python.discover()
+      }
       if (!source && (this.maven?.poms.length || listing.entries.some((e) => isPom(e.path))))
         this.maven?.invalidate()
       this.generation++
       this.client?.dispose()
       this.client = new LanguageClient()
+      this.scriptTypes = new ScriptTypes(this.project, this.client)
       this.documents.clear()
       for (const b of this.tabs) if (!b.library) this.addDocument(b.path, b.text)
       void this.index()
@@ -394,15 +449,18 @@ export class Workbench {
     if (this.project.entries.some((e) => e.path === path)) throw Error(tr('file.duplicate'))
     if (parent(path) && !this.project.entries.some((e) => e.folder && e.path === parent(path)))
       throw Error(tr('file.noParent'))
-    if (folder) await this.project.mkdir(path)
-    else await this.project.write(path, '')
-    this.project.entries = [...this.project.entries, { path, folder, size: 0 }]
+    const project = this.project
+    if (folder) await project.mkdir(path)
+    else await project.write(path, '')
+    if (project !== this.project) return
+    project.entries = [...project.entries, { path, folder, size: 0 }]
     this.maven?.saved(path)
     this.go?.saved(path)
     this.reveal(path)
     if (!folder) {
       this.git.saved(path, '')
       await this.open(path)
+      if (project !== this.project) return
     }
     this.panel = 'project'
     this.notify()
@@ -474,7 +532,11 @@ export class Workbench {
         if (other.active === b && other.view) other.view.dispatch(changes)
         else {
           const saved = other.positions.get(b)
-          if (saved) saved.state = saved.state.update(changes).state
+          if (saved) {
+            const tx = saved.state.update(changes)
+            saved.state = tx.state
+            saved.scroll = saved.scroll?.map(tx.changes)
+          }
         }
       }
     } else if (
@@ -509,6 +571,17 @@ export class Workbench {
         if (seq !== this.navigating) return
         if (text === undefined) throw Error(tr('go.stale'))
         this.registerLibrary(path, text, context)
+        buffer = this.libraries.get(path)
+      }
+      if (!buffer && this.scriptTypes.files.has(path)) {
+        this.registerLibrary(path, this.scriptTypes.files.get(path)!, '')
+        buffer = this.libraries.get(path)
+      }
+      if (!buffer && path.startsWith('py:/')) {
+        const text = await this.python?.source(path)
+        if (seq !== this.navigating) return
+        if (text === undefined) throw Error(tr('file.missing'))
+        this.registerLibrary(path, text, '')
         buffer = this.libraries.get(path)
       }
       if (!buffer) buffer = await this.read(path)
@@ -609,14 +682,7 @@ export class Workbench {
     const dest = edge ? pane(b) : to
     if (edge) this.layout = split(this.layout, to, dest, edge)
     const oldIndex = dest.tabs.indexOf(b)
-    const saved =
-      from.active === b && from.view
-        ? {
-            state: from.view.state,
-            top: from.view.scrollDOM.scrollTop,
-            left: from.view.scrollDOM.scrollLeft,
-          }
-        : from.positions.get(b)
+    const saved = from.active === b && from.view ? editorPosition(from.view) : from.positions.get(b)
     if (this.active !== b || this.current !== dest) {
       this.history.record(this.location())
       this.leave()
@@ -649,13 +715,7 @@ export class Workbench {
           if (!group.tabs.includes(b)) {
             group.tabs.push(b)
             const saved =
-              other.active === b && other.view
-                ? {
-                    state: other.view.state,
-                    top: other.view.scrollDOM.scrollTop,
-                    left: other.view.scrollDOM.scrollLeft,
-                  }
-                : other.positions.get(b)
+              other.active === b && other.view ? editorPosition(other.view) : other.positions.get(b)
             if (saved) group.positions.set(b, saved)
           }
       }
@@ -726,6 +786,12 @@ export class Workbench {
   }
   async applyFormat(buffer: Buffer, original: string, text: string) {
     if (text === original) return
+    // Formatting back to the last saved text would skip writeSnapshot's
+    // normal disk comparison. Keep the draft if that snapshot is stale.
+    if (text === buffer.saved && this.tabs.includes(buffer) && !buffer.library) {
+      const raw = await this.project.read(buffer.path)
+      if (raw !== buffer.original) throw Error(tr('file.changed'))
+    }
     const { diff } = await import('@codemirror/merge')
     if (
       !this.tabs.includes(buffer) ||
@@ -734,12 +800,11 @@ export class Workbench {
       this.isReadOnly(buffer.path)
     )
       throw Error(tr('format.stale'))
-    const changes = diff(original, text, { timeout: 50 }).map(({ fromA, toA, fromB, toB }) => ({
-      from: fromA,
-      to: toA,
-      insert: text.slice(fromB, toB),
-    }))
-    const spec = { changes, userEvent: 'input.format' }
+    this.applyChanges(buffer, formatChanges(original, text, diff))
+  }
+  private applyChanges(buffer: Buffer, changes: import('../language/model').Edit[]) {
+    const original = buffer.text
+    const spec = { changes, annotations: isolateHistory.of('full'), userEvent: 'input.format' }
     const view = this.panes.find((p) => p.active === buffer && p.view)?.view
     if (view) {
       if (view.composing || view.state.doc.toString() !== original) throw Error(tr('format.stale'))
@@ -751,14 +816,29 @@ export class Workbench {
         if (!saved) continue
         const tx = saved.state.update(spec)
         saved.state = tx.state
+        saved.scroll = saved.scroll?.map(tx.changes)
         if (!moved) this.moveBookmarks(buffer.path, tx.newDoc, tx.changes)
         moved = true
       }
-      this.changed(buffer, text)
+      if (!moved) buffer.beforeFormat ??= original
+      this.changed(buffer, applyEdits(original, changes))
     }
   }
   private async writeSnapshot(buffer: Buffer, silent: boolean, formatted: boolean): Promise<boolean> {
     const project = this.project
+    if (this.python?.settings.format && !formatted && isPython(buffer.path)) {
+      const original = buffer.text
+      try {
+        await this.python.format(buffer)
+      } catch {
+        // A newer edit has its own save. Never write it with a stale format.
+        if (buffer.text !== original) return false
+        // Invalid code and unavailable formatters must not prevent saving.
+      }
+      if (project !== this.project || !this.tabs.includes(buffer) || buffer.composing) return false
+      this.cancelAutoSave(buffer)
+      if (!dirty(buffer)) return true
+    }
     if (this.go && !formatted && buffer.path.endsWith('.go')) {
       await this.go.formatOnSave(buffer)
       if (project !== this.project || !this.tabs.includes(buffer)) return false
@@ -858,13 +938,79 @@ export class Workbench {
   sync() {
     const b = this.active
     if (b && !b.library) this.sendDocument(b.path, b.text)
+    for (const other of this.tabs)
+      if (other !== b && !other.library && dirty(other)) this.sendDocument(other.path, other.text)
+  }
+  async rename(pos: number, newName: string) {
+    const client = this.client,
+      b = this.active
+    if (
+      !b ||
+      b.library ||
+      !this.python ||
+      !isPython(b.path) ||
+      !/^[_\p{ID_Start}][\p{ID_Continue}]*$/u.test(newName) ||
+      /^(False|None|True|and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield)$/.test(
+        newName,
+      )
+    )
+      throw Error(tr('py.invalidName'))
+    this.sync()
+    const generation = this.analysis
+    await this.python.prepare()
+    const updates = await client.ask('rename', b.path, pos, newName)
+    if (!updates.length) throw Error(tr('py.noRename'))
+    // Read every unopened target and validate the entire edit before changing
+    // any document. Newly opened buffers use the regular save/conflict path.
+    const all = await Promise.all(
+      updates.map(async (change) => ({
+        ...change,
+        buffer: this.tabs.find((t) => t.path === change.path) ?? (await this.read(change.path)),
+      })),
+    )
+    if (client !== this.client || generation !== this.analysis || b !== this.active)
+      throw Error(tr('format.stale'))
+    for (const { path, buffer, before, edits } of all) {
+      if (
+        this.isReadOnly(path) ||
+        buffer.library ||
+        buffer.composing ||
+        buffer.text !== before ||
+        this.tabs.some((t) => t.path === path && t !== buffer)
+      )
+        throw Error(tr('format.stale'))
+      applyEdits(before, edits)
+    }
+    for (const { buffer, edits } of all) {
+      if (!this.tabs.includes(buffer)) {
+        this.tabs.push(buffer)
+        this.current.tabs.push(buffer)
+      }
+      this.applyChanges(buffer, edits)
+    }
+    this.notify()
+  }
+  quickFix(b: Buffer, issue: Issue) {
+    if (
+      this.active !== b ||
+      !issue.fix ||
+      !this.issues.includes(issue) ||
+      this.check === 'checking' ||
+      b.composing ||
+      this.isReadOnly(b.path)
+    )
+      return
+    this.applyChanges(b, issue.fix.edits)
   }
   jdkChanged() {
     this.invalidateLibraries()
     if (this.maven?.poms.length) this.maven.invalidate()
   }
-  invalidateLibraries(kind: 'java' | 'go' = 'java') {
-    const matches = (path: string) => path.startsWith('go:/') === (kind === 'go')
+  invalidateLibraries(kind: 'java' | 'go' | 'python' = 'java') {
+    if (kind === 'python') this.navigating++
+    const matches = (path: string) =>
+      !path.startsWith('node_modules/') &&
+      (path.startsWith('go:/') ? 'go' : path.startsWith('py:/') ? 'python' : 'java') === kind
     if (kind === 'java') this.libraryRevision++
     this.associated = undefined
     this.javaError = ''
@@ -902,13 +1048,22 @@ export class Workbench {
     const seq = ++this.analysis
     window.clearTimeout(this.timer)
     const b = this.active
-    if (!b || b.library || b.text.length > 500000 || !this.pluginEnabled(b.path)) return
+    if (!b || b.library || b.text.length > 500000 || !this.pluginEnabled(b.path)) {
+      this.check = 'off'
+      this.issues = []
+      return
+    }
+    this.check = 'checking'
+    this.issues = []
     // Keep compiler and vet reports visible while the new tab awaits live diagnostics.
     if (!this.issues.length && this.go?.trusted) this.issues = this.go.reportedIssues(b)
     this.timer = window.setTimeout(async () => {
       if (seq !== this.analysis || b !== this.active) return
       this.sync()
       try {
+        if (pluginFor(b.path)?.engine === 'typescript') await this.scriptTypes.load(this.documents)
+        if (isPython(b.path)) await this.python?.prepare()
+        if (seq !== this.analysis || b !== this.active) return
         const result = await this.client.ask('inspect', b.path)
         if (seq !== this.analysis || b !== this.active) return
         if (this.maven && isPom(b.path) && !dirty(b))
@@ -919,35 +1074,60 @@ export class Workbench {
         ) {
           const issues = await this.go.issues(b)
           if (seq !== this.analysis || b !== this.active) return
-          if (b.path.endsWith('.go') && this.go.sdk?.gopls) result.issues = issues
-          else result.issues.push(...issues)
+          if (b.path.endsWith('.go') && this.go.sdk?.gopls && this.go.owner(b.path)) {
+            result.issues = issues
+            result.check = this.go.languageFailed ? 'failed' : 'ready'
+          } else result.issues.push(...issues)
         }
         if (pluginFor(b.path)?.id === 'Java') {
           try {
             const native = await analyzeJava(this.project.nativeId, b.path, b.text)
             if (seq !== this.analysis || b !== this.active) return
-            if (native) result.issues = native.issues
+            if (native) {
+              result.issues = native.issues
+              result.check = 'ready'
+            }
             this.javaError = ''
           } catch (error) {
             if (seq !== this.analysis || b !== this.active) return
+            result.check = 'failed'
             if (this.javaError !== String(error)) this.alert(error)
             this.javaError = String(error)
           }
         }
+        this.check = result.check ?? 'off'
+        if (isPython(b.path) && this.partial && this.check === 'ready') this.check = 'partial'
         this.issues = result.issues.map((issue) => {
           if ('message' in issue) return issue
           const { from, to, severity, code } = issue
           const message =
-            issue.code === 'java.syntax'
+            issue.code !== 'java.incompatible'
               ? tr(code)
               : tr(code, { actual: issue.actual, expected: issue.expected })
           return { from, to, severity, message }
         })
         this.symbols = result.symbols
-        if (this.editor) this.editor.dispatch(setDiagnostics(this.editor.state, this.issues))
+        if (this.editor)
+          this.editor.dispatch(
+            setDiagnostics(
+              this.editor.state,
+              this.issues.map((issue) =>
+                issue.fix
+                  ? {
+                      ...issue,
+                      actions: [{ name: issue.fix.label, apply: () => this.quickFix(b, issue) }],
+                    }
+                  : issue,
+              ),
+            ),
+          )
         this.notify()
       } catch (e) {
-        if (seq === this.analysis && b === this.active) this.alert(e)
+        if (seq === this.analysis && b === this.active) {
+          this.check = 'failed'
+          if (this.editor) this.editor.dispatch(setDiagnostics(this.editor.state, []))
+          this.alert(e)
+        }
       }
     }, delay)
   }
@@ -975,6 +1155,9 @@ export class Workbench {
     this.sync()
     const seq = this.lookup
     try {
+      if (isPython(b.path)) await this.python?.prepare()
+      if (pluginFor(b.path)?.engine === 'typescript') await this.scriptTypes.load(this.documents)
+      if (seq !== this.lookup || b !== this.active) return
       const hits = await this.client.ask('related', b.path, pos, scope)
       if (seq !== this.lookup || b !== this.active) return
       if (!hits.length) return this.alert(tr('nav.noRelated'))
@@ -1036,7 +1219,13 @@ export class Workbench {
           if (stale()) return
         }
       } else if (!refs) {
-        if (!b.library) hits = await this.client.ask('definition', b.path, pos)
+        if (pluginFor(b.path)?.engine === 'typescript') await this.scriptTypes.load(this.documents)
+        if (isPython(b.path)) await this.python?.prepare()
+        if (stale()) return
+        if (!b.library || b.path.startsWith('py:/'))
+          hits = await this.client.ask('definition', b.path, pos)
+        if (hits.length === 1 && this.python && hits[0].path.startsWith('py:/stdlib/'))
+          hits = [await this.python.implementation(hits[0])]
         if (stale()) return
         refs = hits.some((h) => h.path === b.path && h.from <= pos && pos <= h.to)
         if (!refs && word && pluginFor(b.path)?.id === 'Java') {
@@ -1066,6 +1255,9 @@ export class Workbench {
         }
       }
       if (refs && !go) {
+        if (pluginFor(b.path)?.engine === 'typescript') await this.scriptTypes.load(this.documents)
+        if (isPython(b.path)) await this.python?.prepare()
+        if (stale()) return
         hits = await this.client.ask('references', b.path, pos)
         if (stale()) return
       }

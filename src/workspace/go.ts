@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { tr } from '../i18n'
 import { parent, type Issue, type Location } from '../language/model'
 import type { Workbench, Buffer } from './workbench'
+import { encode, normalized as normalize } from './text'
 
 export type RunConfig = { cwd: string; toolArgs: string; args: string; env: string; output: string }
 export type Config = {
@@ -55,7 +56,17 @@ export type Problem = { path: string; line: number; column: number; message: str
 export type Model = { modules: Module[]; problems: Problem[] }
 export type Query = {
   operation:
-    'definition' | 'references' | 'implementation' | 'diagnostics' | 'organize' | 'open' | 'children'
+    | 'completion'
+    | 'hover'
+    | 'signatureHelp'
+    | 'documentHighlight'
+    | 'definition'
+    | 'references'
+    | 'implementation'
+    | 'diagnostics'
+    | 'organize'
+    | 'open'
+    | 'children'
   path: string
   context?: string
   pos?: number
@@ -64,6 +75,7 @@ export type Query = {
 }
 export type Target = Location & { text?: string; label?: string; context?: string }
 export type Result = {
+  result?: unknown
   issues?: Issue[]
   targets?: Target[]
   formatted?: string
@@ -102,7 +114,6 @@ type Reply = {
   problems?: Problem[]
 }
 const manifest = /(^|\/)(go\.(mod|sum|work|work\.sum)|vendor\/modules\.txt)$/
-const normalize = (s: string) => s.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
 const owns = (dir: string, path: string) => !dir || dir === path || path.startsWith(dir + '/')
 
 // Go prints 1-based UTF-8 byte columns. Editor positions are UTF-16 offsets.
@@ -159,6 +170,9 @@ export class GoSession {
   private pending = false
   private undo = new Map<string, Edit>()
   private titleError = ''
+  get languageFailed() {
+    return !!this.titleError
+  }
   private ready: Promise<void>
   private id: number
   constructor(private wb: Workbench) {
@@ -495,16 +509,21 @@ export class GoSession {
   private async apply(edit: Edit) {
     if (this.disposed || this.wb.isReadOnly(edit.path)) throw Error(tr('format.stale'))
     const b = this.wb.tabs.find((t) => t.path === edit.path)
+    const text = normalize(edit.text)
     if (b) {
       if (this.wb.needsSave(b) || b.original !== edit.original) throw Error(tr('format.stale'))
-      await this.wb.applyFormat(b, b.text, normalize(edit.text))
+      await this.wb.applyFormat(b, b.text, text)
       if (!(await this.wb.save(b, true, true))) throw Error(tr('format.stale'))
     } else {
-      await this.wb.project.write(edit.path, edit.text, edit.original)
-      this.wb.git.saved(edit.path, edit.text)
-      this.wb.documents.set(edit.path, normalize(edit.text))
-      this.wb.client.update(edit.path, normalize(edit.text))
-      if (edit.original !== edit.text) this.undo.set(edit.path, edit)
+      const raw = encode({ original: edit.original, text })
+      if (raw === edit.original) return
+      await this.wb.project.write(edit.path, raw, edit.original)
+      // A workspace switch replaces both the index and the automatic Git queue.
+      if (this.disposed) return
+      this.wb.git.saved(edit.path, raw)
+      this.wb.documents.set(edit.path, text)
+      this.wb.client.update(edit.path, text)
+      this.undo.set(edit.path, { ...edit, text: raw })
     }
   }
   async format(path: string, text: string, imports: boolean, manual = false) {

@@ -1,3 +1,4 @@
+import { browserTypes } from './scriptTypes'
 import { tr } from '../i18n'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { fileName, parent } from '../language/model'
@@ -22,6 +23,7 @@ export type Storage = Listing & {
   mode: 'example' | 'disk' | 'import'
   single?: boolean
   read: (path: string) => Promise<string>
+  typeFiles?: (names: string[]) => Promise<Record<string, string>>
   readImage?: (path: string) => Promise<Blob>
   write: (path: string, text: string, original?: string) => Promise<void>
   mkdir: (path: string) => Promise<void>
@@ -35,12 +37,16 @@ const ignored = new Set([
   '.idea',
   '.gradle',
   '.venv',
+  '.conda',
   'venv',
   '.DS_Store',
   'node_modules',
   'dist',
   'build',
   '__pycache__',
+  '.pytest_cache',
+  '.ruff_cache',
+  '.mypy_cache',
   '.next',
   'target',
 ])
@@ -57,26 +63,59 @@ const entry = (path: string, text: string | null): Entry => ({
 export const mainFile = 'src/services/forecast.ts'
 export const firstTabs = ['src/main.ts', mainFile, 'src/types.ts', 'tools/analyze.py']
 
+function exampleChanges() {
+  try {
+    const rows: unknown = JSON.parse(localStorage.getItem('feather.example') ?? '[]')
+    if (!Array.isArray(rows)) return
+    const changes = new Map<string, string | null>()
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length !== 2) return
+      const [path, text] = row
+      if (typeof path !== 'string' || !path || (typeof text !== 'string' && text !== null)) return
+      if (text === null && firstTabs.includes(path)) return
+      changes.set(path, text)
+    }
+    return changes
+  } catch {
+    // Keep an unreadable snapshot intact. The bundled example can still open.
+    return
+  }
+}
+
 function exampleFiles() {
-  const changes = new Map<string, string | null>(
-    JSON.parse(localStorage.getItem('feather.example') ?? '[]'),
-  )
   const files = new Map<string, string | null>()
   for (const [full, text] of Object.entries(example)) {
     const path = full.slice('/examples/nimbus/'.length)
     files.set(path, text)
     for (let dir = parent(path); dir; dir = parent(dir)) files.set(dir, null)
   }
-  for (const [path, text] of changes) files.set(path, text)
-  return { files, changes }
+  return files
+}
+
+// Serialize each read/compare/write transaction across same-origin windows.
+// A file can be opened on its own or under different project roots, so only
+// its basename is common to all views. Unrelated names can still save in parallel.
+async function withWriteLock(name: string, write: () => void | Promise<void>) {
+  if (navigator.locks) await navigator.locks.request(name, write)
+  else await write()
 }
 
 export function exampleStorage(): Storage {
-  const { files, changes } = exampleFiles()
-  function set(path: string, text: string | null) {
-    changes.set(path, text)
-    localStorage.setItem('feather.example', JSON.stringify([...changes]))
-    files.set(path, text)
+  const bundled = exampleFiles()
+  const files = new Map([...bundled, ...(exampleChanges() ?? [])])
+  async function set(path: string, text: string | null, original?: string) {
+    // Merge against the latest snapshot inside the lock, including saves from other tabs.
+    function persist() {
+      const changes = exampleChanges()
+      if (!changes) throw Error(tr('file.exampleUnreadable'))
+      const current = changes.has(path) ? changes.get(path) : bundled.get(path)
+      if (current !== original)
+        throw Error(tr(original === undefined ? 'file.existsAny' : 'file.changed'))
+      changes.set(path, text)
+      localStorage.setItem('feather.example', JSON.stringify([...changes]))
+      files.set(path, text)
+    }
+    await withWriteLock('feather.example', persist)
   }
   const list = () => ({ entries: [...files].map(([path, text]) => entry(path, text)) })
   return {
@@ -90,11 +129,9 @@ export function exampleStorage(): Storage {
       if (text == null) throw Error(tr('file.missing'))
       return text
     },
-    async write(path, text) {
-      set(path, text)
-    },
+    write: set,
     async mkdir(path) {
-      set(path, null)
+      await set(path, null)
     },
   }
 }
@@ -108,7 +145,9 @@ async function chooseNative(source: OpenSource): Promise<Storage | null> {
   const example = source === 'startup' && !info
   if (example) {
     // A real, editable project gives the built-in examples stable filesystem locations.
-    info = await invoke<NativeProject>('open_example', { files: [...exampleFiles().files] })
+    info = await invoke<NativeProject>('open_example', {
+      files: [...new Map([...exampleFiles(), ...(exampleChanges() ?? [])])],
+    })
   }
   if (!info) return null
   const { id } = info
@@ -118,6 +157,7 @@ async function chooseNative(source: OpenSource): Promise<Storage | null> {
     bookmarkId: example ? 'example' : info.bookmark_id,
     git: example || info.single ? undefined : (request) => invoke('git_action', { id, request }),
     mode: example ? 'example' : 'disk',
+    typeFiles: (packages) => invoke('script_types', { id, packages }),
     read: (path) => invoke('read_file', { id, path }),
     async readImage(path) {
       const bytes = await invoke<ArrayBuffer>('read_image', { id, path })
@@ -158,7 +198,19 @@ async function chooseBrowser(single: boolean): Promise<Storage> {
     handles = new Map<string, FileSystemFileHandle>()
   async function list() {
     const entries: Entry[] = []
+    let truncated = false
     async function visit(handle: FileSystemHandle, path: string) {
+      // Match the native walker. A plain env/ can contain application code.
+      if (path && handle.kind === 'directory' && handle.name === 'env') {
+        for await (const child of (handle as FileSystemDirectoryHandle).values()) {
+          if (child.kind === 'file' && child.name === 'pyvenv.cfg') return
+          if (child.kind === 'directory' && child.name === 'conda-meta') return
+        }
+      }
+      if (entries.length >= 30000) {
+        truncated = true
+        return
+      }
       if (handle.kind === 'file') {
         handles.set(path, handle as FileSystemFileHandle)
         entries.push(entry(path, ''))
@@ -167,13 +219,13 @@ async function chooseBrowser(single: boolean): Promise<Storage> {
         dirs.set(path, dir)
         if (path) entries.push(entry(path, null))
         for await (const child of dir.values()) {
-          if (entries.length >= 30000) break
+          if (truncated) break
           if (!ignored.has(child.name)) await visit(child, [path, child.name].filter(Boolean).join('/'))
         }
       }
     }
     await visit(root, single ? root.name : '')
-    return { entries, truncated: entries.length >= 30000 }
+    return { entries, truncated }
   }
   const read = async (path: string) => readWebFile(await handles.get(path)!.getFile())
   return {
@@ -181,23 +233,26 @@ async function chooseBrowser(single: boolean): Promise<Storage> {
     mode: 'disk',
     single,
     name: root.name,
+    typeFiles: root.kind === 'directory' ? (names) => browserTypes(root, names) : undefined,
     readImage: (path) => handles.get(path)!.getFile(),
     read,
     list,
     async write(path, text, original) {
-      let handle = handles.get(path)
-      if (original === undefined) {
-        const dir = dirs.get(parent(path))!
-        const existing = await dir.getFileHandle(fileName(path)).catch((e) => {
-          if (e.name !== 'NotFoundError') throw e
-        })
-        if (existing) throw Error(tr('file.exists'))
-        handle = await dir.getFileHandle(fileName(path), { create: true })
-        handles.set(path, handle)
-      } else if ((await read(path)) !== original) throw Error(tr('file.changed'))
-      const stream = await handle!.createWritable()
-      await stream.write(text)
-      await stream.close()
+      await withWriteLock('feather.file.' + fileName(path), async () => {
+        let handle = handles.get(path)
+        if (original === undefined) {
+          const dir = dirs.get(parent(path))!
+          const existing = await dir.getFileHandle(fileName(path)).catch((e) => {
+            if (e.name !== 'NotFoundError') throw e
+          })
+          if (existing) throw Error(tr('file.exists'))
+          handle = await dir.getFileHandle(fileName(path), { create: true })
+          handles.set(path, handle)
+        } else if ((await read(path)) !== original) throw Error(tr('file.changed'))
+        const stream = await handle!.createWritable()
+        await stream.write(text)
+        await stream.close()
+      })
     },
     async mkdir(path) {
       dirs.set(path, await dirs.get(parent(path))!.getDirectoryHandle(fileName(path), { create: true }))
@@ -217,9 +272,22 @@ function importFiles(single: boolean): Promise<Storage | null> {
       if (!imported.length) return resolve(null)
       const name = single ? imported[0].name : imported[0].webkitRelativePath.split('/')[0]
       const files = new Map<string, File | string | null>()
+      // Directory uploads have no guaranteed order. Locate markers before
+      // adding any files so a package listed before its marker stays hidden.
+      const environments = new Set<string>()
+      if (!single) {
+        for (const file of imported) {
+          const path = file.webkitRelativePath.slice(name.length + 1)
+          const marker = path.match(/^((?:.*\/)?env)\/(?:pyvenv\.cfg$|conda-meta\/)/)
+          if (marker) environments.add(marker[1])
+        }
+      }
       for (const file of imported) {
         const path = single ? file.name : file.webkitRelativePath.slice(name.length + 1)
-        if (path.split('/').some((p) => ignored.has(p))) continue
+        const parts = path.split('/')
+        if (parts.some((p) => ignored.has(p))) continue
+        if (parts.some((p, i) => p === 'env' && environments.has(parts.slice(0, i + 1).join('/'))))
+          continue
         files.set(path, file)
         for (let dir = parent(path); dir; dir = parent(dir)) files.set(dir, null)
       }

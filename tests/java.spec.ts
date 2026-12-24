@@ -66,6 +66,26 @@ test.describe('desktop Java', () => {
     await p.close()
     if (folder) rmSync(folder, { recursive: true, force: true })
   })
+  test('javac completes generic ArrayList members and hovers unsaved calls', async ({ page: p }) => {
+    writeFileSync(join(folder, 'Main.java'), 'class Main {}')
+    await p.goto('/')
+    const prefix =
+      'import java.util.ArrayList;\nclass Main { void run(){ var list = new ArrayList<String>(); list.'
+    await replace(p, prefix + 'a')
+    await p.keyboard.type('d')
+    await expect(p.locator('.cm-tooltip-autocomplete')).toContainText('add')
+    await expect(p.locator('.cm-tooltip-autocomplete')).toContainText('String')
+    await p.keyboard.press('Escape')
+    await replace(p, prefix + 'add("hi"); } }')
+    await code(p).getByText('add', { exact: true }).hover()
+    await expect(p.locator('.signature')).toContainText('add(')
+    await expect(p.locator('.signature')).toContainText('ArrayList')
+    const remaining = '0, "hi"); } }'
+    await replace(p, prefix + 'add(' + remaining)
+    for (let i = 0; i < remaining.length; i++) await p.keyboard.press('ArrowLeft')
+    await expect(p.locator('.parameters strong')).toHaveText('int')
+  })
+
   test('checks unsaved edits with javac, persists JDK choice and opens String without enabling writes', async ({
     page: p,
   }) => {
