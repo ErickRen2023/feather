@@ -83,4 +83,4 @@ node --test .github/scripts/pr-comment.test.cjs
 npm run package:macos
 ```
 
-[终端命令](guide.md#从终端打开文件或目录)由 `src-tauri/tauri.macos.conf.json` 将 `src-tauri/cli/feather` 打包到 `Contents/Resources/feather-cli/feather`。原生注册逻辑只在应用包中运行，跳过开发二进制和 macOS 随机隔离路径。运行 `cargo test --manifest-path src-tauri/Cargo.toml cli::tests` 可在临时用户目录中验证注册、应用移动、同名保护、配置文件和参数传递。测试只替换启动脚本对 `/usr/bin/open` 的调用。
+[终端命令](guide.md#从终端打开文件或目录)由 `src-tauri/tauri.macos.conf.json` 将 `src-tauri/cli/feather` 打包到 `Contents/Resources/feather-cli/feather`。应用启动时不注册命令。只有用户选择「Feather → 注册或修复 feather 命令…」并确认后，才会更新链接及必要的 Shell 配置。开发二进制和 macOS 随机隔离路径不允许注册。运行 `cargo test --manifest-path src-tauri/Cargo.toml cli::tests` 可在临时用户目录中验证取消、重复注册、应用移动后的手动修复、同名保护、配置文件和参数传递。测试只替换启动脚本对 `/usr/bin/open` 的调用。

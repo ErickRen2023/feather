@@ -1,5 +1,5 @@
-//! Register only the launcher shipped in a macOS application bundle. Never
-//! put a cargo build or an App Translocation path on the user's PATH.
+//! Register the bundled macOS launcher only after a user requests it in the
+//! Feather menu. Never put a cargo build or an App Translocation path on PATH.
 use crate::i18n::tr;
 use std::{
     env, fs,
@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tauri::{AppHandle, Manager};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 const LAUNCHER: &str = "Contents/Resources/feather-cli/feather";
 const PATH_LINE: &str = r#"# Feather CLI (dev.feather.ide)
@@ -78,6 +78,24 @@ impl Shell {
             )),
             _ => None,
         }
+    }
+
+    fn request_registration(
+        &self,
+        exe: &Path,
+        confirm: impl FnOnce() -> bool,
+    ) -> Result<Option<PathBuf>, String> {
+        let dir = bundle(exe).ok_or(tr("cli.bundle"))?;
+        if dir
+            .components()
+            .any(|c| c.as_os_str() == "AppTranslocation")
+        {
+            return Err(tr("cli.move").to_owned());
+        }
+        if !confirm() {
+            return Ok(None);
+        }
+        self.register(&dir.join(LAUNCHER)).map(Some)
     }
 
     fn register(&self, launcher: &Path) -> Result<PathBuf, String> {
@@ -159,7 +177,19 @@ fn append_path(profile: &Path, snippet: &str) -> io::Result<()> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(profile)?;
-    file.try_lock()?;
+    // Concurrent registrations may briefly hold the same profile lock. Keep
+    // installation bounded if an unrelated editor keeps the file locked.
+    let mut retries = 10;
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(fs::TryLockError::WouldBlock) if retries > 0 => {
+                retries -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
     let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > 2_000_000 {
         return Err(io::ErrorKind::InvalidData.into());
@@ -187,37 +217,38 @@ fn bundle(exe: &Path) -> Option<&Path> {
     (app.extension()? == "app" && exe.ends_with("Contents/MacOS/feather")).then_some(app)
 }
 
-pub fn register(app: &AppHandle, interactive: bool) {
+pub fn register_from_menu(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let exe = env::current_exe().unwrap_or_default();
-        let result = match bundle(&exe) {
-            Some(dir)
-                if dir
-                    .components()
-                    .any(|c| c.as_os_str() == "AppTranslocation") =>
-            {
-                Err(tr("cli.move").to_owned())
-            }
-            Some(dir) => {
-                Shell::current(&handle).and_then(|shell| shell.register(&dir.join(LAUNCHER)))
-            }
-            None if !interactive => return,
-            None => Err(tr("cli.bundle").to_owned()),
+        let Some(window) = handle.get_webview_window("main") else {
+            return;
         };
-        if interactive {
-            let text = match result {
-                Ok(path) => message("cli.ready", &path),
-                Err(error) => error,
-            };
-            handle
-                .dialog()
-                .message(text)
-                .title(tr("menu.cli"))
-                .show(|_| {});
-        } else if let Err(error) = result {
-            eprintln!("Feather CLI: {error}");
-        }
+        let exe = env::current_exe().unwrap_or_default();
+        let result = Shell::current(&handle).and_then(|shell| {
+            shell.request_registration(&exe, || {
+                handle
+                    .dialog()
+                    .message(tr("cli.confirm"))
+                    .title(tr("menu.cli"))
+                    .parent(&window)
+                    .buttons(MessageDialogButtons::OkCancelCustom(
+                        tr("cli.register").to_owned(),
+                        tr("action.cancel").to_owned(),
+                    ))
+                    .blocking_show()
+            })
+        });
+        let text = match result {
+            Ok(Some(path)) => message("cli.ready", &path),
+            Ok(None) => return,
+            Err(error) => error,
+        };
+        handle
+            .dialog()
+            .message(text)
+            .title(tr("menu.cli"))
+            .parent(&window)
+            .show(|_| {});
     });
 }
 
@@ -259,15 +290,41 @@ mod tests {
     }
 
     #[test]
-    fn automatic_setup_is_idempotent_and_an_interactive_shell_finds_the_command() {
+    fn cancelling_registration_leaves_the_command_and_profile_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        fixture(home);
+        let exe = home.join("My Apps/Feather 测试.app/Contents/MacOS/feather");
+        let shell = shell(home);
+        let profile = home.join(".zshrc");
+        assert_eq!(shell.request_registration(&exe, || false).unwrap(), None);
+        assert!(!home.join(".local").exists());
+        assert!(!profile.exists());
+
+        let link = home.join(".local/bin/feather");
+        let old = home.join("Old.app").join(LAUNCHER);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(&old, &link).unwrap();
+        fs::write(&profile, "# keep").unwrap();
+        assert_eq!(shell.request_registration(&exe, || false).unwrap(), None);
+        assert_eq!(fs::read_link(link).unwrap(), old);
+        assert_eq!(fs::read_to_string(profile).unwrap(), "# keep");
+    }
+
+    #[test]
+    fn confirmed_registration_is_idempotent_and_an_interactive_shell_finds_the_command() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("User Name");
         let launcher = fixture(&home);
         let shell = shell(&home);
         let profile = home.join(".zshrc");
         fs::write(&profile, "# keep this comment").unwrap();
-        let link = shell.register(&launcher).unwrap();
-        shell.register(&launcher).unwrap();
+        let exe = home.join("My Apps/Feather 测试.app/Contents/MacOS/feather");
+        let link = shell.request_registration(&exe, || true).unwrap().unwrap();
+        assert_eq!(
+            shell.request_registration(&exe, || true).unwrap(),
+            Some(link.clone())
+        );
         assert_eq!(fs::read_link(&link).unwrap(), launcher);
         assert_eq!(
             fs::read_to_string(profile).unwrap(),
@@ -300,8 +357,12 @@ mod tests {
         fs::write(cwd.join(file), "").unwrap();
         fs::create_dir(cwd.join("-folder")).unwrap();
         let app = cwd.join("My Apps/Feather 测试.app");
+        let paths = "--env\nPATH=/usr/bin:/bin\n--env\nSHELL=/bin/zsh\n";
         let invoke = |args: &[&str]| {
             Command::new(&link)
+                .env_clear()
+                .env("SHELL", "/bin/zsh")
+                .env("PATH", "/usr/bin:/bin")
                 .current_dir(&cwd)
                 .args(args)
                 .output()
@@ -317,13 +378,13 @@ mod tests {
             assert!(result.status.success(), "{result:?}");
             assert_eq!(
                 String::from_utf8(result.stdout).unwrap(),
-                format!("-n\n{}\n--args\n{}\n", app.display(), path.display())
+                format!("{paths}-n\n{}\n--args\n{}\n", app.display(), path.display())
             );
         }
         assert!(!cwd.join("bad").exists());
         assert_eq!(
             String::from_utf8(invoke(&[]).stdout).unwrap(),
-            format!("{}\n", app.display())
+            format!("{paths}{}\n", app.display())
         );
         for args in [
             vec!["missing"],
@@ -336,6 +397,92 @@ mod tests {
             assert!(!result.status.success());
             assert!(result.stdout.is_empty());
         }
+    }
+
+    #[test]
+    fn launcher_forwards_unicode_shell_directories_as_literal_open_environment_values() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap().join("用户 测试");
+        let launcher = fixture(&home);
+        let link = shell(&home).register(&launcher).unwrap();
+        let profile = home.join("配置 '$HOME' #");
+        let target = home.join("中文项目");
+        fs::create_dir(&target).unwrap();
+        for args in [vec![], vec!["中文项目"]] {
+            let output = Command::new(&link)
+                .env_clear()
+                .env("HOME", &home)
+                .env("ZDOTDIR", &profile)
+                .env("XDG_CONFIG_HOME", &profile)
+                .env("CFFIXED_USER_HOME", &home)
+                .env("PATH", "/usr/bin:/bin")
+                .current_dir(&home)
+                .args(&args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let argv: Vec<_> = stdout.lines().collect();
+            for (key, value) in [
+                ("HOME", &home),
+                ("ZDOTDIR", &profile),
+                ("XDG_CONFIG_HOME", &profile),
+                ("CFFIXED_USER_HOME", &home),
+            ] {
+                let assignment = format!("{key}={}", value.display());
+                assert!(
+                    argv.windows(2).any(|a| a == ["--env", assignment.as_str()]),
+                    "{key} missing from {argv:?}"
+                );
+            }
+            if !args.is_empty() {
+                assert!(argv.ends_with(&["--args", target.to_str().unwrap()]));
+            }
+        }
+    }
+
+    #[test]
+    fn launcher_rejects_unreadable_targets_before_launch_services() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let launcher = fixture(home);
+        let dir = home.join("locked");
+        fs::create_dir(&dir).unwrap();
+        let file = home.join("private");
+        fs::write(&file, "private").unwrap();
+        for (path, mode) in [(&file, 0), (&dir, 0o400), (&dir, 0o100)] {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+            let output = Command::new(&launcher).arg(path).output().unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert!(output.stdout.is_empty());
+            assert!(String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("Permission denied"));
+        }
+    }
+
+    #[test]
+    fn concurrent_registrations_share_a_single_profile_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let launcher = fixture(home);
+        let profile = home.join(".zshrc");
+        fs::write(&profile, "# keep").unwrap();
+        let locked = fs::File::open(&profile).unwrap();
+        locked.lock().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                locked.unlock().unwrap();
+            });
+            shell(home).register(&launcher).unwrap();
+        });
+        shell(home).register(&launcher).unwrap();
+        assert_eq!(
+            fs::read_to_string(profile).unwrap(),
+            format!("# keep\n{PATH_LINE}")
+        );
     }
 
     #[test]
@@ -408,6 +555,27 @@ mod tests {
     }
 
     #[test]
+    fn registration_keeps_the_link_when_path_needs_manual_setup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let launcher = fixture(home);
+        let mut shell = shell(home);
+        let bin = home.join(".local/bin");
+        let link = bin.join("feather");
+        let profile = home.join(".config/fish/conf.d/feather.fish");
+        shell.shell = "/bin/fish".into();
+        fs::create_dir_all(profile.parent().unwrap()).unwrap();
+        fs::write(&profile, "# custom script").unwrap();
+        assert!(shell.register(&launcher).unwrap_err().contains("PATH"));
+        assert_eq!(fs::read_link(&link).unwrap(), launcher);
+        assert_eq!(fs::read_to_string(&profile).unwrap(), "# custom script");
+
+        shell.paths.push(bin);
+        assert_eq!(shell.register(&launcher).unwrap(), link);
+        assert_eq!(fs::read_to_string(profile).unwrap(), "# custom script");
+    }
+
+    #[test]
     fn only_packaged_executables_can_register() {
         assert_eq!(
             bundle(Path::new(
@@ -415,7 +583,17 @@ mod tests {
             )),
             Some(Path::new("/Applications/Feather.app"))
         );
-        assert!(bundle(Path::new("/src/target/release/feather")).is_none());
-        assert!(bundle(Path::new("/tmp/Fake/Contents/MacOS/feather")).is_none());
+        let tmp = tempfile::tempdir().unwrap();
+        let shell = shell(tmp.path());
+        for path in [
+            "/src/target/release/feather",
+            "/tmp/Fake/Contents/MacOS/feather",
+            "/tmp/AppTranslocation/id/d/Feather.app/Contents/MacOS/feather",
+        ] {
+            assert!(shell
+                .request_registration(Path::new(path), || panic!("unexpected prompt for {path}"))
+                .is_err());
+        }
+        assert!(!tmp.path().join(".local").exists());
     }
 }
