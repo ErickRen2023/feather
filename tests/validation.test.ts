@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { validate } from '../src/language/validation'
 
 it.each([
@@ -12,3 +12,32 @@ it.each([
   expect((await validate(path, bad))?.[0]).toMatchObject({ severity: 'error', from: expect.any(Number) })
   expect(await validate(path, good)).toEqual([])
 })
+
+it.each(['sql', 'mysql'])(
+  'validates large .%s scripts in whole statements with original offsets',
+  async (ext) => {
+    const { Parser } =
+      ext === 'mysql'
+        ? await import('node-sql-parser/build/mysql')
+        : await import('node-sql-parser/build/postgresql')
+    const parse = vi.spyOn(Parser.prototype, 'astify')
+    const path = 'report.' + ext
+    const row = "select '杭州🪶;\n" + 'x'.repeat(1024) + "' as city; -- comment;\n"
+    const text = row.repeat(160) + '/* ; */ select 42;'
+    try {
+      expect(await validate(path, text)).toEqual([])
+      const parts = parse.mock.calls.map(([sql]) => sql)
+      expect(parts.length).toBeGreaterThan(1)
+      expect(parts.join('') === text).toBe(true)
+      expect(parts.every((part) => part.length < 70_000)).toBe(true)
+      const broken = text + '\nselect city from ;'
+      expect((await validate(path, broken))?.[0]).toMatchObject({
+        from: broken.length - 1,
+        to: broken.length,
+        severity: 'error',
+      })
+    } finally {
+      parse.mockRestore()
+    }
+  },
+)

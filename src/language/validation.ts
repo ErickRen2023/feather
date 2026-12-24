@@ -69,8 +69,24 @@ export async function validate(path: string, text: string): Promise<Issue[] | un
         ext(path) === 'mysql'
           ? await import('node-sql-parser/build/mysql')
           : await import('node-sql-parser/build/postgresql')
+      let start = 0
       try {
-        new Parser().astify(text)
+        const parser = new Parser()
+        // node-sql-parser retains substantial state per parse. Bound its working
+        // set on large scripts using dialect-aware top-level statement boundaries.
+        // Never split on semicolons inside literals or comments.
+        const batch = 64 * 1024
+        if (text.length > batch) {
+          const { MySQL, PostgreSQL } = await import('@codemirror/lang-sql')
+          const dialect = ext(path) === 'mysql' ? MySQL : PostgreSQL
+          const tree = dialect.language.parser.parse(text)
+          for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
+            if (node.name !== 'Statement' || node.from - start < batch) continue
+            parser.astify(text.slice(start, node.from))
+            start = node.from
+          }
+        }
+        parser.astify(text.slice(start))
         return []
       } catch (e) {
         const { location, message } = e as {
@@ -82,8 +98,8 @@ export async function validate(path: string, text: string): Promise<Issue[] | un
           error(
             text,
             message.length > 240 ? 'SQL syntax error ' + message.slice(-80) : message,
-            location.start.offset,
-            location.end.offset,
+            start + location.start.offset,
+            start + location.end.offset,
           ),
         ]
       }

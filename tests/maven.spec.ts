@@ -759,3 +759,47 @@ class Main { Bean sample=Bean.builder().name("Feather").build(); }`
     }
   })
 })
+
+test('Maven allows one pending trust prompt and re-enables it after cancellation', async ({ page }) => {
+  const f = fixture()
+  try {
+    put(join(f.folder, 'pom.xml'), pom('pending'))
+    await connectDesktop(page, f.folder, false, f.config)
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Maven', exact: true }).click()
+    // Model a pending native dialog and a user cancelling it. Never run Maven here.
+    await page.evaluate(() => {
+      type Transport = { invoke: (name: string, data: { request?: { kind?: string } }) => unknown }
+      const w = window as unknown as {
+        __TAURI_INTERNALS__: Transport
+        requests: number
+        cancel: () => void
+      }
+      const invoke = w.__TAURI_INTERNALS__.invoke
+      w.requests = 0
+      const pending = new Promise<void>((resolve) => (w.cancel = resolve))
+      w.__TAURI_INTERNALS__.invoke = async (name, data) => {
+        if (name === 'maven_action' && data.request?.kind === 'trust') {
+          w.requests++
+          await pending
+          return false
+        }
+        return invoke(name, data)
+      }
+    })
+    const trust = page.getByRole('button', { name: '信任并导入 Maven 工程' })
+    await trust.dblclick()
+    const requests = await page.evaluate(() => (window as unknown as { requests: number }).requests)
+    expect(requests).toBe(1)
+    await expect(trust).toBeDisabled()
+    await page.evaluate(() => (window as unknown as { cancel: () => void }).cancel())
+    await expect(trust).toBeEnabled()
+    await trust.click()
+    await expect(trust).toBeEnabled()
+    expect(await page.evaluate(() => (window as unknown as { requests: number }).requests)).toBe(2)
+    expect(existsSync(join(f.folder, 'target'))).toBe(false)
+  } finally {
+    await page.close()
+    f.remove()
+  }
+})

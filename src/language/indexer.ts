@@ -16,8 +16,13 @@ const classKinds =
   /^(ClassDeclaration|ClassDefinition|ClassSpecifier|StructItem|StructSpecifier|ImplItem|TraitItem|EnumDeclaration|RecordDeclaration|InterfaceDeclaration|TypeSpec)$/
 const idKinds =
   /^(VariableName|VariableDefinition|PropertyName|PropertyDefinition|Identifier|FieldIdentifier|TypeIdentifier|Definition|TypeName|TypeDefinition|FieldName|DefName|BoundIdentifier|ScopeIdentifier)$/
-type Token = { name: string; from: number; to: number; declaration?: boolean }
-export type Indexed = { symbols: SymbolInfo[]; tokens: Token[]; issues?: LocalProblem[] }
+type Token = { name: string; from: number; to: number; declaration?: boolean; getterReceiver?: string }
+export type Indexed = {
+  symbols: SymbolInfo[]
+  tokens: Token[]
+  issues?: LocalProblem[]
+  getters?: Map<string, Set<string>>
+}
 const keywords: Record<string, string> = {
   py: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None not or pass raise return True try while with yield print len range enumerate int float list dict set tuple str zip sum min max sorted isinstance open input',
   java: 'abstract boolean break case catch char class public private protected static final void int float long double String new return throws extends super implements null if else for while switch this try true false System Override interface import package',
@@ -181,6 +186,8 @@ export function indexText(path: string, text: string): Indexed {
   }
   const issues: LocalProblem[] = []
   const fields = new Map<SymbolInfo, string>()
+  let getters: Map<string, Set<string>> | undefined
+  let importsGetter = false
   let importEnd = 0
   parser.parse(text).iterate({
     enter(ref) {
@@ -202,14 +209,28 @@ export function indexText(path: string, text: string): Indexed {
         const issue = javaIssue(ref, text)
         if (issue) issues.push(issue)
       }
-      if (/^(ImportStatement|ImportDeclaration|ImportDecl|UseDeclaration)$/.test(ref.name))
+      if (/^(ImportStatement|ImportDeclaration|ImportDecl|UseDeclaration)$/.test(ref.name)) {
         importEnd = ref.to
+        if (lang === 'java' && /^import\s+lombok\.(Getter|\*)\s*;/.test(text.slice(ref.from, ref.to)))
+          importsGetter = true
+      }
       if (!idKinds.test(ref.name)) return
       const { from, to } = ref
       const name = text.slice(from, to)
       const node = ref.node
       const kind = from < importEnd ? undefined : symbolKind(lang, node)
-      tokens.push({ name, from, to, declaration: from < importEnd || !!kind })
+      const token: Token = { name, from, to, declaration: from < importEnd || !!kind }
+      tokens.push(token)
+      if (lang === 'java' && node.parent?.name === 'MethodName' && /^get[A-Z]/.test(name)) {
+        const receiver = node.parent.parent?.firstChild
+        const args = node.parent.nextSibling
+        if (
+          receiver?.name === 'Identifier' &&
+          args?.name === 'ArgumentList' &&
+          /^\(\s*\)$/.test(text.slice(args.from, args.to))
+        )
+          token.getterReceiver = text.slice(receiver.from, receiver.to)
+      }
       if (!kind) return
       let scope: SymbolInfo['scope']
       const owners: string[] = []
@@ -250,6 +271,20 @@ export function indexText(path: string, text: string): Indexed {
         }
       }
       const owner = owners.at(-1)
+      if (lang === 'java' && kind === 'property' && owner) {
+        const annotations = node.parent?.parent?.getChild('Modifiers')?.getChildren('MarkerAnnotation')
+        if (
+          annotations?.some((a) => {
+            const annotation = text.slice(a.from, a.to)
+            return annotation === '@lombok.Getter' || (importsGetter && annotation === '@Getter')
+          })
+        ) {
+          const getter = 'get' + name[0].toUpperCase() + name.slice(1)
+          getters ??= new Map()
+          if (!getters.has(getter)) getters.set(getter, new Set())
+          getters.get(getter)!.add(owner)
+        }
+      }
       const qualifiers = owners.length > 1 ? owners : undefined
       if (kind === 'parameter') {
         for (let n = node.parent; n; n = n.parent) {
@@ -298,7 +333,7 @@ export function indexText(path: string, text: string): Indexed {
       if (type) field.typeRef = { path, from: type.from, to: type.to, name }
     }
   }
-  return { symbols, tokens, issues }
+  return { symbols, tokens, issues, getters }
 }
 
 // Resolve common receiver declarations without running a compiler or importing a project.
@@ -425,11 +460,48 @@ export class ProjectIndex {
     if (defs.length !== 1) return []
     return [...defs.filter((s) => s.path === path), ...this.references(path, pos, true)]
   }
+  private getterOwner(path: string, token: Token) {
+    if (!token.getterReceiver) return
+    let symbol: SymbolInfo | undefined
+    for (const s of this.get(path).symbols)
+      if (
+        s.name === token.getterReceiver &&
+        s.from < token.from &&
+        s.scope &&
+        s.scope[0] <= token.from &&
+        token.from < s.scope[1]
+      )
+        symbol = s
+    if (!symbol || !['parameter', 'variable', 'property'].includes(symbol.kind)) return
+    // Avoid guessing from an out-of-scope assignment or a similarly named
+    // class in a different package. Keep unresolved references in the list.
+    return this.contents
+      .get(path)
+      ?.slice(Math.max(0, symbol.from - 128), symbol.from)
+      .match(/(?:^|[^.\w$])([A-Za-z_$][\w$]*)\s+$/)?.[1]
+  }
   references(path: string, pos: number, localOnly = false): Location[] {
     const token = this.token(path, pos)
     if (!token) return []
     const results: Location[] = []
     const defs = this.definitions(path, pos)
+    // A generated getter has no method declaration. Only discard a match
+    // when both receiver classes have their own getter and unique names.
+    const owners = new Set<string>()
+    if (!defs.length && token.getterReceiver) {
+      const seen = new Set<string>(),
+        ambiguous = new Set<string>()
+      for (const entry of this.related(path)) {
+        for (const owner of entry.getters?.get(token.name) ?? []) owners.add(owner)
+        for (const s of entry.symbols)
+          if (s.kind === 'class') {
+            if (seen.has(s.name)) ambiguous.add(s.name)
+            seen.add(s.name)
+          }
+      }
+      for (const name of ambiguous) owners.delete(name)
+    }
+    const receiver = owners.size > 1 && this.getterOwner(path, token)
     const scope = defs.length === 1 && !defs[0].owner ? defs[0].scope : undefined
     for (const file of this.contents.keys()) {
       if ((localOnly || scope) && file !== path) continue
@@ -437,6 +509,10 @@ export class ProjectIndex {
       for (const t of this.get(file).tokens)
         if (t.name === token.name && !t.declaration) {
           if (scope && (t.from < scope[0] || t.to > scope[1])) continue
+          if (receiver && owners.has(receiver) && t.getterReceiver) {
+            const other = this.getterOwner(file, t)
+            if (other && owners.has(other) && other !== receiver) continue
+          }
           if (defs.length === 1 && defs[0].owner && ['cpp', 'rs', 'java', 'py'].includes(family(file))) {
             const matches = this.definitions(file, t.from)
             if (matches.length !== 1 || matches[0].owner !== defs[0].owner) continue

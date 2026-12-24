@@ -32,11 +32,8 @@ pub(super) fn interpreter(path: PathBuf) -> Result<PathBuf, String> {
     } else {
         path
     };
-    // An orphaned bin/python symlink can still run the global Python.
-    if let Some(dir) = prefix(&exe) {
-        if dir.ends_with(".venv") && !dir.join(CONFIG).is_file() {
-            return Err(tr("py.invalidVenv").into());
-        }
+    if prefix(&exe).is_some_and(|dir| config(dir).is_err()) {
+        return Err(tr("py.invalidVenv").into());
     }
     if !exe.is_file() {
         return Err(tr("py.probeFailed").into());
@@ -44,16 +41,47 @@ pub(super) fn interpreter(path: PathBuf) -> Result<PathBuf, String> {
     Ok(exe)
 }
 
-fn version(dir: &Path) -> Option<String> {
-    if !dir.join(CONFIG).is_file() {
-        return None;
+// A missing marker can silently run the base Python through a venv symlink.
+// A malformed one can expose global packages even when sys.prefix looks local.
+// Keep ordinary installations and Conda prefixes named env or venv usable.
+fn config(dir: &Path) -> Result<Option<String>, ()> {
+    let path = dir.join(CONFIG);
+    if !path.is_file() {
+        let orphan = (dir.ends_with("venv") || dir.ends_with("env"))
+            && !dir.join("conda-meta").is_dir()
+            && (dir.join("bin/activate").is_file() || dir.join("Scripts/activate.bat").is_file());
+        if dir.ends_with(".venv") || orphan || path.symlink_metadata().is_ok() {
+            return Err(());
+        }
+        return Ok(None);
     }
-    let mut config = String::new();
-    fs::File::open(dir.join(CONFIG))
-        .ok()?
-        .take(16384)
-        .read_to_string(&mut config)
-        .ok()?;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(16384).read_to_end(&mut bytes))
+        .map_err(|_| ())?;
+    let text = String::from_utf8_lossy(&bytes);
+    // CPython includes global packages if a truncated file contains just home.
+    let mut home = false;
+    let mut site_policy = false;
+    for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
+        if key.trim().eq_ignore_ascii_case("home") {
+            home = !value.trim().is_empty();
+        }
+        if key
+            .trim()
+            .eq_ignore_ascii_case("include-system-site-packages")
+        {
+            site_policy = value.trim().eq_ignore_ascii_case("true")
+                || value.trim().eq_ignore_ascii_case("false");
+        }
+    }
+    if !home || !site_policy {
+        return Err(());
+    }
+    Ok(Some(text.into_owned()))
+}
+
+fn version(config: &str) -> Option<String> {
     config.lines().find_map(|line| {
         let (key, value) = line.split_once('=')?;
         let value = value.trim();
@@ -78,7 +106,7 @@ pub(super) fn discover(
     let project = base.join(".venv");
     let exists = project.symlink_metadata().is_ok();
     let linked = project.is_symlink();
-    let local = executable(&project).filter(|_| project.join(CONFIG).is_file());
+    let local = executable(&project).filter(|_| matches!(config(&project), Ok(Some(_))));
     let mut paths: Vec<Candidate> = Vec::new();
     let mut seen = BTreeSet::new();
     let mut add = |exe: PathBuf| {
@@ -86,10 +114,8 @@ pub(super) fn discover(
             return;
         }
         let Some(dir) = prefix(&exe) else { return };
-        let venv = dir.join(CONFIG).is_file();
-        if dir.ends_with(".venv") && !venv {
-            return;
-        }
+        let Ok(marker) = config(dir) else { return };
+        let venv = marker.is_some();
         let conda = dir.join("conda-meta").is_dir() || dir.ends_with(".conda");
         // Deduplicate bin/python, bin/python3 and versioned aliases within
         // one environment. Different venvs often share a single binary.
@@ -105,7 +131,7 @@ pub(super) fn discover(
             } else {
                 "python"
             },
-            version: if venv { version(dir) } else { None },
+            version: marker.as_deref().and_then(version),
             path: exe,
         })
     };
@@ -205,10 +231,10 @@ pub(super) struct Identity {
 impl Identity {
     pub(super) fn read(exe: &Path) -> Option<Self> {
         let dir = prefix(exe)?;
-        let config = Stamp::read(&dir.join(CONFIG));
-        if dir.ends_with(".venv") && config.is_none() {
-            return None;
-        }
+        let config = match config(dir).ok()? {
+            Some(_) => Some(Stamp::read(&dir.join(CONFIG))?),
+            None => None,
+        };
         Some(Self {
             exe: Stamp::read(exe)?,
             config,
@@ -395,7 +421,11 @@ mod tests {
         });
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
         fs::write(&exe, b"test interpreter").unwrap();
-        fs::write(dir.join(CONFIG), "version = 3.12.1").unwrap();
+        fs::write(
+            dir.join(CONFIG),
+            "home = /usr/bin\ninclude-system-site-packages = false\nversion = 3.12.1",
+        )
+        .unwrap();
         exe
     }
 
@@ -453,6 +483,56 @@ mod tests {
     }
 
     #[test]
+    fn invalid_marker_and_orphaned_virtual_environments_are_never_system_candidates() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = Root::new(temp.path().into(), false).unwrap();
+        let base = root.directory().unwrap();
+        let activation = if cfg!(windows) {
+            "Scripts/activate.bat"
+        } else {
+            "bin/activate"
+        };
+        for name in [".venv", "venv", "env"] {
+            let dir = base.join(name);
+            let exe = fixture(&dir);
+            let cfg = dir.join(CONFIG);
+            fs::write(dir.join(activation), "fixture").unwrap();
+            for contents in [
+                "",
+                "malformed\n",
+                "home = \ninclude-system-site-packages = true",
+                "home = /tmp",
+                "home = /tmp\ninclude-system-site-packages = invalid",
+            ] {
+                fs::write(&cfg, contents).unwrap();
+                assert!(interpreter(dir.clone()).is_err());
+                assert!(Identity::read(&exe).is_none());
+            }
+            fs::write(&cfg, "home = /usr/bin\ninclude-system-site-packages = true").unwrap();
+            assert_eq!(interpreter(dir.clone()).unwrap(), exe);
+            fs::remove_file(&cfg).unwrap();
+            let data = discover(&root, vec![], Some(exe.to_string_lossy().into())).unwrap();
+            assert_eq!(data["missing"], true);
+            assert!(data["project"]["interpreter"].is_null());
+            assert!(data["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c["path"] != json!(exe)));
+            assert!(interpreter(exe.clone()).is_err());
+            assert!(Identity::read(&exe).is_none());
+        }
+        // A standalone installation or a genuine Conda prefix may also be named env.
+        let dir = base.join("env");
+        let exe = executable(&dir).unwrap();
+        fs::create_dir(dir.join("conda-meta")).unwrap();
+        assert_eq!(interpreter(dir.clone()).unwrap(), exe);
+        fs::remove_dir(dir.join("conda-meta")).unwrap();
+        fs::remove_file(dir.join(activation)).unwrap();
+        assert_eq!(interpreter(dir).unwrap(), exe);
+    }
+
+    #[test]
     fn changing_the_config_during_confirmation_cancels_activation() {
         let tmp = tempfile::tempdir().unwrap();
         let root = Root::new(tmp.path().into(), false).unwrap();
@@ -466,7 +546,11 @@ mod tests {
         let error = service
             .action(&root, activate, |selected| {
                 assert_eq!(selected, exe);
-                fs::write(dir.join(CONFIG), "version = 3.13").unwrap();
+                fs::write(
+                    dir.join(CONFIG),
+                    "home = /usr/bin\ninclude-system-site-packages = false\nversion = 3.13",
+                )
+                .unwrap();
                 true
             })
             .unwrap_err();

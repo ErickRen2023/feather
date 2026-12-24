@@ -232,7 +232,7 @@ function Panel({ wb, session: s }: { wb: Workbench; session: MavenSession }) {
             <Tool
               icon={ShieldOff}
               label={tr('maven.revoke')}
-              disabled={s.busy}
+              disabled={s.busy || s.trustPending}
               onClick={() => void s.trust()}
             />
           </>
@@ -259,7 +259,11 @@ function Panel({ wb, session: s }: { wb: Workbench; session: MavenSession }) {
             ))}
           </div>
           <p>{tr('maven.trustHint', { path: wb.project.name })}</p>
-          <button className="trust-maven" onClick={() => void s.trust()}>
+          <button
+            className="trust-maven"
+            disabled={s.busy || s.trustPending}
+            onClick={() => void s.trust()}
+          >
             {tr('maven.trust')}
           </button>
           <Sample wb={wb} session={s} />

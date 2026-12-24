@@ -12,7 +12,7 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex, MutexGuard},
 };
 
 #[derive(Deserialize, Serialize, Default)]
@@ -282,16 +282,28 @@ fn xml_errors(base: &Path, pom: &str, log: &str) -> Vec<Value> {
     result
 }
 
-impl Service {
-    pub fn reset(&self, id: u64) {
-        let mut state = self.0.lock().unwrap();
-        if let Some(job) = state.job.take() {
+impl State {
+    fn reset(&mut self, id: u64) {
+        if let Some(job) = self.job.take() {
             job.stop();
         }
-        *state = State {
+        *self = State {
             id,
             ..Default::default()
         };
+    }
+}
+
+impl Service {
+    pub fn reset(&self, id: u64) {
+        self.0.lock().unwrap().reset(id);
+    }
+    fn current(&self, id: u64) -> Result<MutexGuard<'_, State>, String> {
+        let state = self.0.lock().unwrap();
+        if state.id != id {
+            return Err(tr("project.changed").into());
+        }
+        Ok(state)
     }
     pub fn model(&self, id: u64) -> Arc<Model> {
         let state = self.0.lock().unwrap();
@@ -331,16 +343,20 @@ impl Service {
             }
             Request::Trust => {
                 if confirm() {
+                    // Never block a project switch on the native dialog. Recheck
+                    // the project and keep it current through the trust write.
+                    let _current = self.current(root.id)?;
                     fs::create_dir_all(trusted.parent().unwrap()).map_err(|e| e.to_string())?;
                     fs::write(&trusted, []).map_err(|e| e.to_string())?;
                 }
                 return Ok(json!(trusted.is_file()));
             }
             Request::Revoke => {
+                let mut state = self.current(root.id)?;
                 if trusted.exists() {
                     fs::remove_file(trusted).map_err(|e| e.to_string())?;
                 }
-                self.reset(root.id);
+                state.reset(root.id);
                 return Ok(Value::Null);
             }
             Request::Stop | Request::Logs => {
@@ -361,14 +377,11 @@ impl Service {
             }
             _ => (),
         }
-        if !trusted.is_file() {
-            return Err(tr("maven.untrusted").into());
-        }
         let job = Arc::new(Job::default());
         {
-            let mut state = self.0.lock().unwrap();
-            if state.id != root.id {
-                return Err(tr("project.changed").into());
+            let mut state = self.current(root.id)?;
+            if !trusted.is_file() {
+                return Err(tr("maven.untrusted").into());
             }
             if state.job.is_some() {
                 return Err(tr("maven.busy").into());
@@ -530,5 +543,39 @@ mod tests {
             act(&reopened, Request::Probe, false).unwrap()["trusted"],
             false
         );
+    }
+
+    #[test]
+    fn confirmation_cannot_trust_a_project_after_a_workspace_switch() {
+        let config = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let root = Root::new(folder.path().to_owned(), false).unwrap();
+        let other = Root::new(config.path().to_owned(), false).unwrap();
+        let service = Service::default();
+        service.reset(root.id);
+        let result = service.action(&root, config.path(), Request::Trust, || {
+            service.reset(other.id);
+            true
+        });
+        assert!(!trust_file(config.path(), root.directory().unwrap()).exists());
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn stale_revoke_does_not_reset_the_current_maven_session() {
+        let config = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let root = Root::new(folder.path().to_owned(), false).unwrap();
+        let other = Root::new(config.path().to_owned(), false).unwrap();
+        let service = Service::default();
+        service.reset(root.id);
+        service
+            .action(&root, config.path(), Request::Trust, || true)
+            .unwrap();
+        service.reset(other.id);
+        let result = service.action(&root, config.path(), Request::Revoke, || false);
+        assert_eq!(service.0.lock().unwrap().id, other.id);
+        assert!(trust_file(config.path(), root.directory().unwrap()).exists());
+        assert!(result.is_err());
     }
 }

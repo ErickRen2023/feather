@@ -152,6 +152,29 @@ test('autosave is idempotent and package formatting preserves nested modules and
   }
 })
 
+test('Go module formatting preserves the same BOM and CRLF for closed and open files', async ({
+  page,
+}) => {
+  const f = await mount(page, {
+    'main.go': '\uFEFFpackage main\r\nfunc main(){}\r\n',
+    'helper.go': '\uFEFFpackage main\r\nconst   other=23\r\n',
+  })
+  try {
+    await expect(page.getByRole('tab', { selected: true })).toContainText('main.go')
+    await page.locator('button.tree-row.root-row').click({ button: 'right' })
+    await page.getByRole('button', { name: 'Go Fmt 模块', exact: true }).click()
+    await expect.poll(() => f.read('helper.go')).toBe('\uFEFFpackage main\r\n\r\nconst other = 23\r\n')
+    await expect.poll(() => f.read()).toBe('\uFEFFpackage main\r\n\r\nfunc main() {}\r\n')
+    await tree(page, 'helper.go').click()
+    await expect(code(page)).toContainText('const other = 23')
+    await code(page).focus()
+    await page.keyboard.press(mod + '+z')
+    await expect(code(page)).toContainText('const   other=23')
+  } finally {
+    await f.close()
+  }
+})
+
 test('gopls unsaved diagnostics, implementation picker, standard library, history, platform dimming and gutters', async ({
   page,
 }) => {

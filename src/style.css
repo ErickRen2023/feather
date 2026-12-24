@@ -668,6 +668,9 @@ main {
 .discard {
   color: var(--red);
 }
+.issue[data-severity='warning'] svg {
+  color: var(--yellow);
+}
 .issue small {
   margin-left: auto;
 }
@@ -1248,7 +1251,8 @@ main {
 .breadcrumb .check-code.pending {
   color: var(--muted);
 }
-.python-settings, .python-settings label {
+.python-settings,
+.python-settings label {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 9px;

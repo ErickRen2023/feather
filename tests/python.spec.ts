@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { delimiter, join, sep } from 'node:path'
 import { buildBridge, connectDesktop, nativeSession } from './desktop'
 import { put } from './mavenFixture'
 
@@ -154,6 +154,27 @@ test('type and syntax diagnostics, stale results, quick fix and plugin state', a
   await expect(check(p)).toHaveAttribute('data-check', 'off')
   await expect(p.locator('.cm-lintRange-error')).toHaveCount(0)
   await expect(p.locator('.results')).not.toContainText('当前文件没有已知问题')
+})
+
+test('problem icons distinguish Ruff warnings from type errors', async ({ page: p }) => {
+  await example(p)
+  await replace(p, 'import json\n\nage: int = "hello"')
+  await check(p).click()
+  const rows = p.locator('.results .issue')
+  const error = rows.filter({ hasText: 'not assignable' })
+  const warning = rows.filter({ hasText: 'unused' })
+  await expect(error).toHaveCount(1)
+  await expect(warning).toHaveCount(1)
+  const errorIcon = error.getByRole('img', { name: '错误' })
+  const warningIcon = warning.getByRole('img', { name: '警告' })
+  await expect(errorIcon).toBeVisible()
+  await expect(warningIcon).toBeVisible()
+  const red = await errorIcon.evaluate((el) => getComputedStyle(el).color)
+  await expect(warningIcon).not.toHaveCSS('color', red)
+  await warning.click()
+  await expect(p.locator('.status')).toContainText('行 1')
+  await error.click()
+  await expect(p.locator('.status')).toContainText('行 3')
 })
 
 test('cross-file alias, receiver-specific references, semantic rename and unsaved updates', async ({
@@ -358,6 +379,80 @@ class Env(unittest.TestCase):
       await expect(button(p, '信任并使用解释器')).toBeEnabled()
     } finally {
       await p.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('Ruff restoring the last snapshot must still detect external changes', async ({ page: p }) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'feather-ruff-')))
+    const file = join(dir, 'main.py')
+    const initial = '\ufeffvalue = 0\r\n'
+    const saved = '\ufeffvalue = 3\r\nprint(value)\r\n'
+    const input = 'value=  3\nprint( value )'
+    try {
+      put(file, initial)
+      await connectDesktop(p, dir)
+      await p.addInitScript(() =>
+        localStorage.setItem('feather.prefs', JSON.stringify({ autoSave: false })),
+      )
+      await p.goto('/')
+      await button(p, 'Python 解释器').click()
+      await p.getByRole('switch', { name: '保存时使用 Ruff 格式化' }).click()
+      await p.keyboard.press('Escape')
+      await replace(p, input)
+      await p.keyboard.press(mod + '+s')
+      await expect(p.locator('.save-status')).toContainText('已保存')
+      expect(readFileSync(file, 'utf8')).toBe(saved)
+      await editor(p).focus()
+      await p.keyboard.press(mod + '+z')
+      expect(await code(p).allTextContents()).toEqual(input.split('\n'))
+      writeFileSync(file, 'external change')
+      await p.keyboard.press(mod + '+s')
+      await expect(p.locator('.save-status .error')).toBeVisible()
+      expect(readFileSync(file, 'utf8')).toBe('external change')
+      expect(await code(p).allTextContents()).toEqual(input.split('\n'))
+      writeFileSync(file, saved)
+      await p.locator('.save-status .error').click()
+      await expect(p.locator('.save-status')).toContainText('已保存')
+      expect(readFileSync(file, 'utf8')).toBe(saved)
+    } finally {
+      await p.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a broken virtual environment never falls back to the system interpreter', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'feather 环境 # ')))
+    const native = nativeSession(dir)
+    const py = process.env.FEATHER_PYTHON ?? 'python3'
+    const activate = (interpreter: string) =>
+      native.request<{ prefix: string; venv: boolean }>('python_action', {
+        request: { kind: 'activate', interpreter },
+      })
+    try {
+      for (const name of ['.venv', 'venv', 'env']) {
+        const env = join(dir, name)
+        execFileSync(py, ['-m', 'venv', '--without-pip', env])
+        const marker = join(env, 'pyvenv.cfg')
+        const original = readFileSync(marker, 'utf8')
+        await expect(activate(env)).resolves.toMatchObject({ prefix: env, venv: true })
+        writeFileSync(marker, 'invalid configuration\n')
+        await expect(activate(env)).rejects.toThrow(/pyvenv\.cfg/)
+        rmSync(marker)
+        const scan = await native.request<{
+          active: string | null
+          missing: boolean
+          candidates: { path: string }[]
+        }>('python_action', { request: { kind: 'probe', preferred: env } })
+        expect(scan.active).toBeNull()
+        expect(scan.missing).toBe(true)
+        expect(scan.candidates.some((c) => c.path.startsWith(env + sep))).toBe(false)
+        await expect(activate(env)).rejects.toThrow(/pyvenv\.cfg/)
+        writeFileSync(marker, original)
+        await expect(activate(env)).resolves.toMatchObject({ prefix: env, venv: true })
+      }
+    } finally {
+      native.close()
       rmSync(dir, { recursive: true, force: true })
     }
   })

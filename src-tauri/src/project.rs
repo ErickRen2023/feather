@@ -372,6 +372,21 @@ impl Root {
         tmp.write_all(text.as_bytes()).map_err(message)?;
         tmp.as_file().sync_all().map_err(message)?;
         if let Some(before) = original {
+            // Different Feather processes may save the same file. Keep the Unix
+            // advisory lock through the rename and re-read the path under it:
+            // a handle opened before a competing rename can point at the old inode.
+            #[cfg(unix)]
+            let _guard = {
+                if !path.is_file() {
+                    return Err(tr("file.missing").into());
+                }
+                let file = fs::File::open(&path).map_err(message)?;
+                file.try_lock().map_err(|e| match e {
+                    fs::TryLockError::WouldBlock => tr("file.busy").into(),
+                    fs::TryLockError::Error(err) => message(err),
+                })?;
+                file
+            };
             if self.read(relative)? != before {
                 return Err(tr("file.diskConflict").into());
             }
@@ -429,6 +444,26 @@ mod tests {
         assert!(root.save(file, Some(&before), "bad").is_err());
         assert_eq!(root.read(file).unwrap(), "value = 2");
         assert_eq!(root.list().unwrap().entries.len(), 2);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_concurrent_save_cannot_replace_a_locked_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::new(dir.path().into(), false).unwrap();
+        root.save("notes.txt", None, "original").unwrap();
+        let file = fs::File::open(dir.path().join("notes.txt")).unwrap();
+        file.try_lock().unwrap();
+        assert!(root.save("notes.txt", Some("original"), "other").is_err());
+        assert_eq!(root.read("notes.txt").unwrap(), "original");
+        // Release explicitly even if another test is spawning a child and
+        // its inherited descriptor has not closed yet.
+        file.unlock().unwrap();
+        drop(file);
+        root.save("notes.txt", Some("original"), "latest").unwrap();
+        assert!(root.save("notes.txt", Some("original"), "stale").is_err());
+        assert_eq!(root.read("notes.txt").unwrap(), "latest");
+        assert_eq!(root.list().unwrap().entries.len(), 1);
     }
 
     #[test]

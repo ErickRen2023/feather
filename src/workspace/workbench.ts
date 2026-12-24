@@ -1,4 +1,5 @@
 import { ScriptTypes } from './scriptTypes'
+import { encode, normalized } from './text'
 import { tr } from '../i18n'
 import { isolateHistory } from '@codemirror/commands'
 import { Text, type ChangeSet } from '@codemirror/state'
@@ -18,7 +19,18 @@ import { GitSession } from './git'
 import { pluginFor } from '../language/plugins'
 import { Transaction } from '@codemirror/state'
 import type { ViewUpdate } from '@codemirror/view'
-import { detach, leaves, pane, prune, split, type Layout, type Pane, type Edge } from './layout'
+import { formatChanges } from '../language/format'
+import {
+  detach,
+  editorPosition,
+  leaves,
+  pane,
+  prune,
+  split,
+  type Layout,
+  type Pane,
+  type Edge,
+} from './layout'
 import { CaretHistory, mirrored, navigating, place, type Place } from './history'
 import { closeHoverTooltips, EditorView } from '@codemirror/view'
 import { setDiagnostics } from '@codemirror/lint'
@@ -55,15 +67,9 @@ export type NavigationCandidates = {
   hits: import('../language/related').RelatedHit[]
 }
 
-const normalized = (raw: string) => raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+export { encode }
 export const dirty = (buffer: Buffer) => buffer.text !== buffer.saved
 const AUTO_SAVE_DELAY = 500
-export function encode(buffer: Buffer) {
-  return (
-    (buffer.original.startsWith('\uFEFF') ? '\uFEFF' : '') +
-    (buffer.original.includes('\r\n') ? buffer.text.replace(/\n/g, '\r\n') : buffer.text)
-  )
-}
 const isText =
   /(\.(jsx?|mjs|cjs|[cm]?ts|tsx|py[wi]?|java|rs|go|c|h|hpp|cpp|cc|cxx|rb|php|kt|kts|cs|scala|vue|svelte|swift|json|jsonc|xml|mysql|xsl|xsd|svg|map|css|scss|html?|ya?ml|sql|sh|toml|md|markdown|mkd|txt|lua|dart|zig|properties)|Dockerfile|Makefile|\.gitignore)$/i
 export function point(path: string, from = 0): Location {
@@ -443,15 +449,18 @@ export class Workbench {
     if (this.project.entries.some((e) => e.path === path)) throw Error(tr('file.duplicate'))
     if (parent(path) && !this.project.entries.some((e) => e.folder && e.path === parent(path)))
       throw Error(tr('file.noParent'))
-    if (folder) await this.project.mkdir(path)
-    else await this.project.write(path, '')
-    this.project.entries = [...this.project.entries, { path, folder, size: 0 }]
+    const project = this.project
+    if (folder) await project.mkdir(path)
+    else await project.write(path, '')
+    if (project !== this.project) return
+    project.entries = [...project.entries, { path, folder, size: 0 }]
     this.maven?.saved(path)
     this.go?.saved(path)
     this.reveal(path)
     if (!folder) {
       this.git.saved(path, '')
       await this.open(path)
+      if (project !== this.project) return
     }
     this.panel = 'project'
     this.notify()
@@ -523,7 +532,11 @@ export class Workbench {
         if (other.active === b && other.view) other.view.dispatch(changes)
         else {
           const saved = other.positions.get(b)
-          if (saved) saved.state = saved.state.update(changes).state
+          if (saved) {
+            const tx = saved.state.update(changes)
+            saved.state = tx.state
+            saved.scroll = saved.scroll?.map(tx.changes)
+          }
         }
       }
     } else if (
@@ -669,14 +682,7 @@ export class Workbench {
     const dest = edge ? pane(b) : to
     if (edge) this.layout = split(this.layout, to, dest, edge)
     const oldIndex = dest.tabs.indexOf(b)
-    const saved =
-      from.active === b && from.view
-        ? {
-            state: from.view.state,
-            top: from.view.scrollDOM.scrollTop,
-            left: from.view.scrollDOM.scrollLeft,
-          }
-        : from.positions.get(b)
+    const saved = from.active === b && from.view ? editorPosition(from.view) : from.positions.get(b)
     if (this.active !== b || this.current !== dest) {
       this.history.record(this.location())
       this.leave()
@@ -709,13 +715,7 @@ export class Workbench {
           if (!group.tabs.includes(b)) {
             group.tabs.push(b)
             const saved =
-              other.active === b && other.view
-                ? {
-                    state: other.view.state,
-                    top: other.view.scrollDOM.scrollTop,
-                    left: other.view.scrollDOM.scrollLeft,
-                  }
-                : other.positions.get(b)
+              other.active === b && other.view ? editorPosition(other.view) : other.positions.get(b)
             if (saved) group.positions.set(b, saved)
           }
       }
@@ -786,6 +786,12 @@ export class Workbench {
   }
   async applyFormat(buffer: Buffer, original: string, text: string) {
     if (text === original) return
+    // Formatting back to the last saved text would skip writeSnapshot's
+    // normal disk comparison. Keep the draft if that snapshot is stale.
+    if (text === buffer.saved && this.tabs.includes(buffer) && !buffer.library) {
+      const raw = await this.project.read(buffer.path)
+      if (raw !== buffer.original) throw Error(tr('file.changed'))
+    }
     const { diff } = await import('@codemirror/merge')
     if (
       !this.tabs.includes(buffer) ||
@@ -794,12 +800,7 @@ export class Workbench {
       this.isReadOnly(buffer.path)
     )
       throw Error(tr('format.stale'))
-    const changes = diff(original, text, { timeout: 50 }).map(({ fromA, toA, fromB, toB }) => ({
-      from: fromA,
-      to: toA,
-      insert: text.slice(fromB, toB),
-    }))
-    this.applyChanges(buffer, changes)
+    this.applyChanges(buffer, formatChanges(original, text, diff))
   }
   private applyChanges(buffer: Buffer, changes: import('../language/model').Edit[]) {
     const original = buffer.text
@@ -815,6 +816,7 @@ export class Workbench {
         if (!saved) continue
         const tx = saved.state.update(spec)
         saved.state = tx.state
+        saved.scroll = saved.scroll?.map(tx.changes)
         if (!moved) this.moveBookmarks(buffer.path, tx.newDoc, tx.changes)
         moved = true
       }

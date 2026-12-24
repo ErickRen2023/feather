@@ -54,6 +54,67 @@ async function formattedSource(request: FormatRequest) {
 }
 
 const pending = new WeakSet<Buffer>()
+
+// Match spacing and semicolon edits in order. A general diff may match
+// repeated comments across lines and collapse selections in unchanged code.
+function alignedFormatChanges(before: string, after: string) {
+  const changes: { from: number; to: number; insert: string }[] = []
+  let a = 0,
+    b = 0
+  while (a < before.length || b < after.length) {
+    if (before[a] === after[b]) {
+      a++
+      b++
+      continue
+    }
+    const from = a,
+      start = b
+    while (a < before.length && /[\s;]/.test(before[a])) a++
+    while (b < after.length && /[\s;]/.test(after[b])) b++
+    if (before[a] !== after[b]) return
+    if (changes.length >= 10_000) return [{ from: 0, to: before.length, insert: after }]
+    changes.push({ from, to: a, insert: after.slice(start, b) })
+  }
+  return changes
+}
+
+export function formatChanges(
+  text: string,
+  formatted: string,
+  diff: typeof import('@codemirror/merge').diff,
+) {
+  // Avoid the general diff on large repetitive documents. Its substring
+  // search can exceed the timeout by seconds even for small edits.
+  const replace = [{ from: 0, to: text.length, insert: formatted }]
+  let changes = alignedFormatChanges(text, formatted)
+  if (!changes) {
+    if (Math.max(text.length, formatted.length) > 500_000) return replace
+    changes = diff(text, formatted, { timeout: 50 }).map(({ fromA, toA, fromB, toB }) => ({
+      from: fromA,
+      to: toA,
+      insert: formatted.slice(fromB, toB),
+    }))
+  }
+  // CodeMirror applies the edits sequentially. Repeatedly splitting one
+  // minified line can retain gigabytes of substrings. Bound the cumulative
+  // length of lines being edited, keeping sparse edits on other lines local.
+  let budget = 32 * 1024 * 1024
+  if (text.length * changes.length > budget) {
+    let end = -1,
+      length = 0
+    for (const { from } of changes) {
+      if (from > end) {
+        end = text.indexOf('\n', from)
+        if (end < 0) end = text.length
+        length = end - text.lastIndexOf('\n', from - 1)
+      }
+      budget -= length
+      if (budget < 0) return replace
+    }
+  }
+  return changes
+}
+
 export async function formatDocument(wb: Workbench) {
   const b = wb.active,
     view = wb.editor,
@@ -79,12 +140,7 @@ export async function formatDocument(wb: Workbench) {
     if (view.state.doc !== doc || view.composing) return wb.alert(tr('format.stale'))
     if (formatted === text) return wb.alert(tr('format.unchanged'))
     if (!formatted.trim() && text.trim()) throw new Error(tr('format.empty'))
-    // Apply one undoable transaction. Mapping only changed ranges keeps bookmarks and the caret in place.
-    const changes = diff(text, formatted, { timeout: 50 }).map(({ fromA, toA, fromB, toB }) => ({
-      from: fromA,
-      to: toA,
-      insert: formatted.slice(fromB, toB),
-    }))
+    const changes = formatChanges(text, formatted, diff)
     view.dispatch({ changes, annotations: isolateHistory.of('full'), userEvent: 'input.format' })
     view.focus()
   } catch (error) {

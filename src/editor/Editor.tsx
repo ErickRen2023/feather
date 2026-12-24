@@ -41,7 +41,7 @@ import {
 import { assistance, colors, guides, navigation } from './extensions'
 import type { Settings } from './settings'
 import { enabledPlugin } from '../language/plugins'
-import type { Pane } from '../workspace/layout'
+import { editorPosition, type Pane } from '../workspace/layout'
 import type { Workbench, Buffer } from '../workspace/workbench'
 import type { Bookmark, BookmarkDigit } from '../workspace/bookmarks'
 import { stickyHeaders } from './sticky'
@@ -170,6 +170,7 @@ export const Editor = memo(function Editor({
           highlightActiveLineGutter(),
           highlightSpecialChars(),
           history(),
+          EditorState.allowMultipleSelections.of(true),
           drawSelection(),
           foldGutter({
             markerDOM: (open) => {
@@ -220,12 +221,8 @@ export const Editor = memo(function Editor({
       }).state
       b.beforeFormat = undefined
     }
-    const view = new EditorView({ state, parent: host.current! })
+    const view = new EditorView({ state, parent: host.current!, scrollTo: saved?.scroll })
     group.view = view
-    if (saved) {
-      view.scrollDOM.scrollTop = saved.top
-      view.scrollDOM.scrollLeft = saved.left
-    }
     if (group === wb.current) {
       wb.updateCursor()
       if (!wb.git.manual) wb.position()
@@ -233,12 +230,7 @@ export const Editor = memo(function Editor({
     }
     return () => {
       b.composing = false
-      if (revision === b.reload && group.tabs.includes(b))
-        group.positions.set(b, {
-          state: view.state,
-          top: view.scrollDOM.scrollTop,
-          left: view.scrollDOM.scrollLeft,
-        })
+      if (revision === b.reload && group.tabs.includes(b)) group.positions.set(b, editorPosition(view))
       if (group.view === view) group.view = undefined
       view.destroy()
     }

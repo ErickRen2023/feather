@@ -529,7 +529,11 @@ mod tests {
             .unwrap();
             fs::write(bin.join("python3"), "not executable").unwrap();
             if name != ".conda" {
-                fs::write(base.join(name).join("pyvenv.cfg"), "version = 3.12.1").unwrap();
+                fs::write(
+                    base.join(name).join("pyvenv.cfg"),
+                    "home = /usr/bin\ninclude-system-site-packages = false\nversion = 3.12.1",
+                )
+                .unwrap();
             }
         }
         let service = Service::default();

@@ -21,14 +21,26 @@ async function format({ language, text, path, tabWidth }: FormatRequest) {
     context.addPlugin(new Uint8Array(await (await fetch(url)).arrayBuffer()))
     return context.formatText({ filePath: path, fileText: text })
   }
-  if (language === 'JSON') {
+  // SQL's formatter also accepts incomplete statements. Check the selected
+  // dialect before it can turn a known syntax error into an autosaved edit.
+  if (language === 'JSON' || language === 'SQL' || language === 'MySQL') {
     const issues = await validate(path, text)
     if (issues?.length) throw Error(issues[0].message)
+  }
+  if (language === 'JSON') {
     const json = await import('jsonc-parser')
-    return json.applyEdits(
-      text,
-      json.format(text, undefined, { insertSpaces: true, tabSize: tabWidth, eol: '\n' }),
-    )
+    const edits = json.format(text, undefined, { insertSpaces: true, tabSize: tabWidth, eol: '\n' })
+    // applyEdits copies the whole document for every edit. Join the formatter's
+    // ordered, non-overlapping edits once, retaining its fallback for other orders.
+    const parts: string[] = []
+    let pos = 0
+    for (const edit of edits) {
+      if (edit.offset < pos) return json.applyEdits(text, edits)
+      parts.push(text.slice(pos, edit.offset), edit.content)
+      pos = edit.offset + edit.length
+    }
+    parts.push(text.slice(pos))
+    return parts.join('')
   }
   if (language === 'SQL' || language === 'MySQL') {
     const sql = await import('sql-formatter')

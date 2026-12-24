@@ -151,9 +151,14 @@ function Results() {
                 <button
                   key={i}
                   className="issue"
+                  data-severity={issue.severity}
                   onClick={() => void wb.open(b.path, { ...issue, path: b.path })}
                 >
-                  <CircleX size={15} />
+                  {issue.severity === 'warning' ? (
+                    <TriangleAlert size={15} role="img" aria-label={tr('problems.warning')} />
+                  ) : (
+                    <CircleX size={15} role="img" aria-label={tr('problems.error')} />
+                  )}
                   <span className="truncate">{issue.message}</span>
                   <small>{tr('status.line', { line: lineInfo(b.text, issue.from).number })}</small>
                 </button>
@@ -165,7 +170,7 @@ function Results() {
                 title={problem.path}
                 onClick={() => void wb.go?.goTo(problem).catch((e) => wb.alert(e))}
               >
-                <CircleX size={15} />
+                <CircleX size={15} role="img" aria-label={tr('problems.error')} />
                 <span className="truncate">{problem.message}</span>
                 <small>
                   {problem.path}:{problem.line}:{problem.column}
@@ -440,9 +445,13 @@ export default function App() {
   function choose(source: OpenSource = 'project') {
     if (wb.busy) return
     protect(async () => {
+      if (wb.busy) return
+      // The picker and directory scan can outlive the save prompt. Keep the
+      // outgoing workspace unchanged until the new one is ready or cancelled.
+      wb.busy = true
+      wb.notify()
       try {
         await wb.git.flush()
-        wb.busy = true
         const project = await chooseStorage(source)
         if (project) {
           await wb.load(project)
@@ -453,6 +462,8 @@ export default function App() {
         wb.alert(e)
       } finally {
         wb.busy = false
+        wb.notify()
+        requestAnimationFrame(() => wb.editor?.focus())
       }
     })
   }
@@ -611,7 +622,7 @@ export default function App() {
     return true
   }
   const nativeAction = useEffectEvent((action: string) => {
-    if (dialog || confirm) return
+    if (dialog || confirm || wb.busy) return
     if (action === 'drop') choose(action)
     else if (Object.hasOwn(commands, action)) run(action as Action)
   })
@@ -674,7 +685,7 @@ export default function App() {
     keymap: settings.keymap,
     wheelZoom: settings.wheelZoom,
     run,
-    blocked: !!(confirm || dialog || popup || wb.candidates),
+    blocked: !!(wb.busy || confirm || dialog || popup || wb.candidates),
     escape() {
       if (document.querySelector('.binding-editor, .prefs [role="combobox"][aria-expanded="true"]'))
         return false
@@ -827,6 +838,8 @@ export default function App() {
   return (
     <div
       className={'app' + (dragging ? ' resizing' : '')}
+      inert={wb.busy}
+      aria-busy={wb.busy}
       data-theme={baseTheme(settings)}
       onPointerDownCapture={(e) => {
         if (!(e.target as Element).closest('.navigation-popup')) wb.dismissCandidates()
@@ -1328,7 +1341,8 @@ export default function App() {
           </div>
         </Modal>
       )}
-      {wb.message && (
+      {wb.busy && <div className="toast">{tr('status.loading')}</div>}
+      {!wb.busy && wb.message && (
         <button
           role="status"
           className="toast"
