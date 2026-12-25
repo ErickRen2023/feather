@@ -1,0 +1,80 @@
+// Only loaded by an explicitly approved Gradle import. Ask Gradle for the
+// resolved graph (including constraints and catalogs), never parse the DSL.
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.jvm.JvmLibrary
+import org.gradle.language.base.artifact.SourcesArtifact
+
+gradle.projectsEvaluated {
+    def top = gradle.rootProject
+    top.tasks.register('featherReadModel') {
+        doLast {
+            def modules = []
+            def problems = []
+            top.allprojects.each { p ->
+                def sets = p.extensions.findByName('sourceSets')
+                if (!sets) return
+                def sourceDirs = { name ->
+                    def set = sets.findByName(name)
+                    if (!set) return []
+                    (set.java.srcDirs + (set.extensions.findByName('kotlin')?.srcDirs ?: [])).collect { it.absolutePath }
+                }
+                def deps = [:]
+                def mark = p.buildFile.absolutePath
+                ['compileClasspath':'compile', 'testCompileClasspath':'test', 'runtimeClasspath':'runtime'].each { name, scope ->
+                    def config = p.configurations.findByName(name)
+                    if (!config?.canBeResolved) return
+                    def graph = config.incoming.resolutionResult
+                    def direct = graph.root.dependencies.findAll { it instanceof ResolvedDependencyResult }.collect {it.selected.id} as Set
+                    def jars = config.incoming.artifactView { lenient true }.artifacts
+                    jars.failures.each { problems << [pom:mark,kind:'dependency',id:it.class.simpleName] }
+                    def external = graph.allComponents.collect { it.id }.findAll { it instanceof ModuleComponentIdentifier }
+                    def sources = [:]
+                    if (external) {
+                        p.dependencies.createArtifactResolutionQuery().forComponents(external)
+                            .withArtifacts(JvmLibrary, SourcesArtifact).execute().resolvedComponents.each { comp ->
+                                comp.getArtifacts(SourcesArtifact).each { a ->
+                                    if (a instanceof ResolvedArtifactResult) sources[comp.id] = a.file.absolutePath
+                                }
+                            }
+                    }
+                    def record = { id, binary ->
+                        if (id == graph.root.id || deps.containsKey(id)) return
+                        def dep = [scope:scope,depth:direct.contains(id) ? 1 : 2,classifier:'',version:'',id:id.displayName]
+                        if (id instanceof ProjectComponentIdentifier) {
+                            def other = top.findProject(id.projectPath)
+                            if (!other || other == p) return
+                            dep.module = other.buildFile.absolutePath
+                            dep.id = other.path
+                            dep.version = other.version.toString()
+                        } else {
+                            if (id instanceof ModuleComponentIdentifier) {
+                                dep.id = id.group+':'+id.module
+                                dep.version = id.version
+                            }
+                            if (binary?.name?.endsWith('.jar')) {
+                                dep.binary = binary.absolutePath
+                                dep.source = sources[id]
+                                if (!dep.source) {
+                                    def sibling = new File(binary.parentFile,binary.name[0..-5]+'-sources.jar')
+                                    if (sibling.isFile()) dep.source = sibling.absolutePath
+                                }
+                            } else dep.classifier = 'platform'
+                        }
+                        deps[id] = dep
+                    }
+                    jars.artifacts.each { a -> record(a.id.componentIdentifier,a.file) }
+                    graph.allComponents.each { c -> record(c.id,null) }
+                }
+                def java = p.extensions.findByName('java')
+                def release = p.tasks.findByName('compileJava')?.options?.release?.orNull ?: java?.sourceCompatibility
+                modules << [name:p.name, id:p.path, pom:mark, sources:sourceDirs('main'), tests:sourceDirs('test'),
+                            release:release?.toString(), dependencies:deps.values(), children:[]]
+            }
+            new File(System.getProperty('feather.model')).text = JsonOutput.toJson([modules:modules,problems:problems,watch:[]])
+        }
+    }
+}

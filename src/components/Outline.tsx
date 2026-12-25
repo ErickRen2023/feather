@@ -134,8 +134,8 @@ export function Outline({ wb, symbols }: { wb: Workbench; symbols: SymbolInfo[] 
     return (path: string) => {
       let entry = cache.get(path)
       if (!entry) {
-        entry = wb.client
-          .ask('outline', path)
+        entry = wb.services
+          .request('documentSymbols', path)
           .then(buildOutline)
           .catch((error) => {
             cache.delete(path)

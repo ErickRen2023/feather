@@ -90,15 +90,7 @@ pub(super) fn walk(
     if !cfg.sdk.is_empty() {
         skip.push(PathBuf::from(&cfg.sdk));
     }
-    root.walk_filtered(
-        |p| {
-            !matches!(
-                p.file_name().and_then(|n| n.to_str()),
-                Some("vendor" | "testdata" | ".cache")
-            ) && !skip.iter().any(|dir| dir == p)
-        },
-        visit,
-    )
+    root.walk_projects(|p| !skip.iter().any(|dir| dir == p), visit)
 }
 
 fn relative(path: &Path) -> String {

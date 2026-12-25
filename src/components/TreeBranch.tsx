@@ -8,6 +8,7 @@ export function Branch({
   action,
   initial = false,
   detail,
+  note,
 }: {
   title: string
   icon: ReactNode
@@ -15,6 +16,7 @@ export function Branch({
   action?: ReactNode
   initial?: boolean
   detail?: string
+  note?: string
 }) {
   const [open, setOpen] = useState(initial)
   return (
@@ -32,6 +34,11 @@ export function Branch({
           </span>
           {icon}
           <span className="truncate">{title}</span>
+          {note && (
+            <small className="branch-note truncate" aria-hidden="true">
+              {note}
+            </small>
+          )}
         </button>
         {action}
       </div>

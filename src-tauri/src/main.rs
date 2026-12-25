@@ -11,11 +11,13 @@ mod java;
 mod java_settings;
 mod job;
 mod libraries;
+mod lsp;
 mod maven;
 #[cfg(target_os = "macos")]
 mod menu;
 mod project;
 mod python;
+mod reading;
 
 use project::{Entry, Root, Snapshot};
 use std::path::PathBuf;
@@ -61,6 +63,7 @@ async fn choose_project(
     single: bool,
     external: bool,
 ) -> Result<Option<Snapshot>, String> {
+    let handle = app.clone();
     let supplied = if external {
         app.state::<PendingPath>().0.lock().unwrap().take()
     } else {
@@ -98,6 +101,7 @@ async fn choose_project(
     .await
     .map_err(|e| e.to_string())??;
     if let Some((root, snapshot)) = next {
+        handle.state::<reading::Service>().reset(root.id);
         maven.reset(root.id);
         go.reset(root.id);
         python.reset(root.id);
@@ -127,6 +131,7 @@ async fn open_example(
     })
     .await
     .map_err(|e| e.to_string())??;
+    app.state::<reading::Service>().reset(root.id);
     maven.reset(root.id);
     go.reset(root.id);
     python.reset(root.id);
@@ -143,10 +148,10 @@ async fn list_project(state: State<'_, ActiveProject>, id: u64) -> Result<Snapsh
 async fn script_types(
     state: State<'_, ActiveProject>,
     id: u64,
-    packages: Vec<String>,
+    paths: Vec<String>,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     let project = state.get(id)?;
-    tauri::async_runtime::spawn_blocking(move || project.script_types(packages))
+    tauri::async_runtime::spawn_blocking(move || project.script_types(paths))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -246,15 +251,49 @@ async fn java_analyze(
 ) -> Result<Option<java::Report>, String> {
     let config = app.path().app_config_dir().map_err(|e| e.to_string())?;
     let project = id.map(|id| state.get(id)).transpose()?;
-    let model = app.state::<maven::Service>().model(id.unwrap_or_default());
+    let model = app
+        .state::<maven::Service>()
+        .classpath(id.unwrap_or_default(), &query);
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<java::Service>()
-            .query(&config, project.as_ref(), &model, query)
+            .query(&config, project.as_ref(), &model, query, || {
+                app.dialog()
+                    .message(tr("java.allowCfr"))
+                    .title("CFR")
+                    .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+                    .blocking_show()
+            })
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn reading_action(
+    app: tauri::AppHandle,
+    state: State<'_, ActiveProject>,
+    id: u64,
+    request: reading::Request,
+) -> Result<serde_json::Value, String> {
+    let root = state.get(id)?;
+    let config = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<reading::Service>()
+            .action(&root, &config, request, |details| {
+                let Some(window) = app.get_webview_window("main") else {
+                    return false;
+                };
+                app.dialog()
+                    .message(details)
+                    .title(tr("reading.tools"))
+                    .parent(&window)
+                    .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+                    .blocking_show()
+            })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 #[tauri::command]
 async fn python_action(
     app: tauri::AppHandle,
@@ -264,7 +303,11 @@ async fn python_action(
 ) -> Result<serde_json::Value, String> {
     let root = state.get(id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let (title, hint) = match &request {
+        let (sub, operation) = match &request {
+            python::Request::Scope { module, request } => (root.resolve(module)?, request.as_ref()),
+            _ => (root.directory()?.to_owned(), &request),
+        };
+        let (title, hint) = match operation {
             python::Request::Create { .. } => ("py.create", "py.createHint"),
             python::Request::BootstrapPip => ("py.bootstrapPip", "py.bootstrapPipHint"),
             python::Request::Install => ("py.install", "py.installHint"),
@@ -278,7 +321,7 @@ async fn python_action(
                 app.dialog()
                     .message(
                         tr(hint)
-                            .replace("{name}", &root.directory().unwrap().display().to_string())
+                            .replace("{name}", &sub.display().to_string())
                             .replace("{exe}", &exe.display().to_string()),
                     )
                     .title(tr(title))
@@ -338,14 +381,40 @@ async fn maven_action(
             return maven::preferences(&config, request);
         }
         let root = project.ok_or(tr("project.required"))?;
+        let (title, description) = if let maven::Request::Gradle { options } = &request {
+            let command = if options.wrapper {
+                "Gradle Wrapper"
+            } else if options.executable.is_empty() {
+                "Gradle"
+            } else {
+                &options.executable
+            };
+            (
+                tr("gradle.import"),
+                format!(
+                    "{}\n{} · {}\n{}\n{}",
+                    tr("gradle.confirm"),
+                    command,
+                    options.file,
+                    root.directory()?.display(),
+                    tr(if options.online {
+                        "gradle.online"
+                    } else {
+                        "gradle.offline"
+                    })
+                ),
+            )
+        } else {
+            (
+                tr("maven.trust"),
+                tr("maven.trustHint").replace("{path}", &root.directory()?.display().to_string()),
+            )
+        };
         app.state::<maven::Service>()
             .action(&root, &config, request, || {
                 app.dialog()
-                    .message(
-                        tr("maven.trustHint")
-                            .replace("{path}", &root.directory().unwrap().display().to_string()),
-                    )
-                    .title(tr("maven.trust"))
+                    .message(description)
+                    .title(title)
                     .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
                     .blocking_show()
             })
@@ -404,6 +473,9 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::Destroyed = event {
                 window.state::<python::Service>().reset(0);
+                window.state::<reading::Service>().reset(0);
+                window.state::<go::Service>().reset(0);
+                window.state::<maven::Service>().reset(0);
             }
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
                 if let Some(path) = paths.first() {
@@ -432,6 +504,7 @@ fn main() {
         .manage(maven::Service::default())
         .manage(go::Service::default())
         .manage(python::Service::default())
+        .manage(reading::Service::default())
         .invoke_handler(tauri::generate_handler![
             set_language,
             titlebar_metrics,
@@ -440,6 +513,7 @@ fn main() {
             maven_action,
             go_action,
             python_action,
+            reading_action,
             git_action,
             choose_project,
             open_example,

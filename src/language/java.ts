@@ -24,6 +24,7 @@ export type JdkRequest =
   | { kind: 'remove'; home: string }
 export type JavaSource = Location & { text: string }
 type Report = {
+  locations: Location[]
   completions: Suggestion[]
   hover: string
   signature: string
@@ -45,12 +46,14 @@ export function analyzeJava(
   text: string,
   pos?: number,
   context?: string,
-  operation: 'analyze' | 'complete' | 'hover' | 'signature' = 'analyze',
+  operation:
+    'analyze' | 'complete' | 'hover' | 'signature' | 'references' | 'implementation' = 'analyze',
+  snapshots?: Record<string, string>,
 ) {
   if (!isTauri()) return null
   return invoke<Report | null>('java_analyze', {
     id: id ?? null,
-    query: { path, text, pos: pos ?? null, context, operation },
+    query: { path, text, pos: pos ?? null, context, operation, snapshots },
   })
 }
 
@@ -58,7 +61,7 @@ export type LibraryEntry = { path: string; name: string; folder: boolean; source
 export function library(
   id: number,
   context: string,
-  operation: 'roots' | 'children' | 'open',
+  operation: 'roots' | 'children' | 'open' | 'kotlinSources',
   path = '',
 ) {
   return invoke<Report | null>('java_analyze', { id, query: { operation, context, path } })

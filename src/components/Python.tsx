@@ -25,7 +25,10 @@ export function PythonSettings({ wb, py }: { wb: Workbench; py: PythonSession })
   const hasPip = runtime?.packages.some(([name]) => name.toLowerCase() === 'pip')
   return (
     <>
-      <h3>{tr('py.settings')}</h3>
+      <h3>
+        {tr('py.settings')}
+        {py.module && ' · ' + py.module}
+      </h3>
       <p>{wb.project.name} · BasedPyright · Ruff</p>
       <label className="setting-row">
         {tr('settings.indent')}
@@ -175,13 +178,15 @@ export function PythonSettings({ wb, py }: { wb: Workbench; py: PythonSession })
                       </button>
                     </div>
                   )}
-                  {!venv.linked && hasPip && py.manifests.some((e) => e.path === 'requirements.txt') && (
-                    <div className="prefs-row">
-                      <button disabled={locked} onClick={() => void py.manage('install')}>
-                        {tr('py.install')}
-                      </button>
-                    </div>
-                  )}
+                  {!venv.linked &&
+                    hasPip &&
+                    py.manifests.some((e) => e.path === py.prefix + 'requirements.txt') && (
+                      <div className="prefs-row">
+                        <button disabled={locked} onClick={() => void py.manage('install')}>
+                          {tr('py.install')}
+                        </button>
+                      </div>
+                    )}
                 </>
               ) : interpreter === projectPython ? (
                 <small>{tr('py.venvFound')}</small>
@@ -288,7 +293,7 @@ function PythonEntries({ path, py, wb }: { path: string; py: PythonSession; wb: 
         className="tree-row java-leaf"
         role="treeitem"
         key={e.path}
-        onClick={() => void wb.open('py:/runtime/' + e.path)}
+        onClick={() => void wb.open(py.path('py:/runtime/' + e.path))}
       >
         <FileCode2 size={14} />
         <span className="truncate">{e.name}</span>

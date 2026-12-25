@@ -16,8 +16,11 @@ pub enum Operation {
     Complete,
     Hover,
     Signature,
+    References,
+    Implementation,
     Roots,
     Children,
+    KotlinSources,
     Open,
 }
 #[derive(Default, Deserialize)]
@@ -28,6 +31,7 @@ pub struct Query {
     pub pos: Option<u32>,
     pub context: Option<String>,
     pub operation: Operation,
+    pub snapshots: std::collections::BTreeMap<String, String>,
 }
 
 pub struct Archive {
@@ -40,6 +44,7 @@ pub struct Archive {
 pub struct ClassPath {
     pub managed: bool,
     pub sources: Vec<PathBuf>,
+    pub callers: Vec<PathBuf>,
     pub archives: Vec<Archive>,
     pub lombok: Option<PathBuf>,
     pub context: String,
@@ -73,6 +78,19 @@ impl ClassPath {
             return Ok(Some((jdk, cp)));
         };
         cp.managed = true;
+        if matches!(
+            query.operation,
+            Operation::References | Operation::Implementation
+        ) {
+            for other in model.modules().filter(|m| {
+                m.dependencies
+                    .iter()
+                    .any(|d| d.module.as_ref() == Some(&module.pom))
+            }) {
+                cp.callers
+                    .extend(other.sources.iter().chain(&other.tests).cloned());
+            }
+        }
         let test = module
             .tests
             .iter()

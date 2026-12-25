@@ -1,3 +1,4 @@
+import { LanguageStatus } from './components/LanguageTools'
 import { goActions } from './workspace/goActions'
 import { ToolWindows } from './components/MavenPanel'
 import { tr, locale, setLocale, resolveLocale } from './i18n'
@@ -103,6 +104,7 @@ const wb = await startWorkbench()
 wb.trackCaret = initialSettings.trackCaret
 type Popup = 'entry' | 'project' | 'gutter' | 'new' | 'code' | 'tab'
 type Dialog =
+  | 'services'
   | 'python'
   | 'rename'
   | 'goRun'
@@ -224,7 +226,15 @@ function Empty({
     </div>
   )
 }
-function Status({ settings, configure }: { settings: Settings; configure: (python?: boolean) => void }) {
+function Status({
+  settings,
+  configure,
+  tools,
+}: {
+  settings: Settings
+  configure: (python?: boolean) => void
+  tools: () => void
+}) {
   const b = wb.active
   return (
     <footer className="status">
@@ -297,6 +307,7 @@ function Status({ settings, configure }: { settings: Settings; configure: (pytho
       <div className="spacer" />
       {b && (
         <>
+          <LanguageStatus wb={wb} settings={tools} />
           <span>{tr('status.position', { line: wb.cursor.line, column: wb.cursor.col })}</span>
           {isPython(b.path) && wb.python && (
             <button
@@ -1040,7 +1051,11 @@ export default function App() {
           {pending}　{tr('keymap.waiting')}
         </div>
       )}
-      <Status settings={settings} configure={(python) => setDialog(python ? 'python' : 'settings')} />
+      <Status
+        settings={settings}
+        tools={() => setDialog('services')}
+        configure={(python) => setDialog(python ? 'python' : 'settings')}
+      />
       {wb.candidates && <NavigationPopup wb={wb} list={wb.candidates} />}
       {popup && (
         <div
@@ -1084,8 +1099,8 @@ export default function App() {
                   () => run('definition', popup.pos),
                   shortcut('definition'),
                 )}
-                {wb.go?.trusted &&
-                  b?.path.endsWith('.go') &&
+                {b &&
+                  wb.services.supports(b.path, 'implementation') &&
                   menuItem(
                     <ArrowRightLeft />,
                     tr('go.implementation'),
@@ -1289,7 +1304,8 @@ export default function App() {
         </Suspense>
       )}
       {dialog === 'rename' && <PythonRename wb={wb} pos={renameAt} close={dismiss} />}
-      {(dialog === 'python' ||
+      {(dialog === 'services' ||
+        dialog === 'python' ||
         dialog === 'settings' ||
         dialog === 'font' ||
         dialog === 'go' ||

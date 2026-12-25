@@ -32,6 +32,13 @@
 .java-heading > svg {
   margin-right: 7px;
 }
+.tree-row:has(.branch-note) > span.truncate {
+  flex-shrink: 0;
+  max-width: 85%;
+}
+.branch-note {
+  margin-left: auto;
+}
 .java-leaf {
   padding-left: 17px;
 }

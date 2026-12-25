@@ -1,3 +1,4 @@
+import { LanguageTools } from './LanguageTools'
 import { tr, locales, languagePreference } from '../i18n'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { EditorState } from '@codemirror/state'
@@ -45,6 +46,7 @@ const pages = {
   general: ['settings.general', Settings2],
   font: ['settings.font', CaseSensitive],
   colors: ['settings.colors', Palette],
+  services: ['reading.tools', CodeXml],
   plugins: ['settings.plugins', Blocks],
   python: ['py.settings', CodeXml],
   java: ['java.settings', Coffee],
@@ -725,7 +727,8 @@ export function Preferences({
     )
   }
   const page = disabled(selected) ? 'plugins' : selected
-  const languagePage = page === 'plugins' || page === 'java' || page === 'go' || page === 'python'
+  const languagePage =
+    page === 'services' || page === 'plugins' || page === 'java' || page === 'go' || page === 'python'
   const props = { settings: s, change }
   function navItem(id: Page) {
     const [label, Icon] = pages[id]
@@ -766,6 +769,7 @@ export function Preferences({
           </button>
           <div id="language-pages" role="group" aria-labelledby="language-support" hidden={!expanded}>
             {navItem('plugins')}
+            {navItem('services')}
             {navItem('python')}
             {navItem('java')}
             {navItem('go')}
@@ -785,6 +789,7 @@ export function Preferences({
         )}
         {page !== 'plugins' && (
           <div key={page} className={'settings-pane scroll' + (page === 'keymap' ? ' list-pane' : '')}>
+            {page === 'services' && <LanguageTools wb={wb} />}
             {page === 'general' && <General {...props} />}
             {page === 'font' && <Fonts {...props} draft={draft} />}
             {page === 'colors' && <Colors {...props} draft={draft} />}

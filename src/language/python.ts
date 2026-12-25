@@ -27,11 +27,13 @@ type WorkspaceEdit = {
   documentChanges?: { textDocument: { uri: string }; edits: TextEdit[] }[]
   changes?: Record<string, TextEdit[]>
 }
+import { pythonPath } from './model'
 const project = '/project/'
 const stubs = '/typeshed-fallback/'
 const site = '/site/'
-const file = (path: string) =>
-  path.startsWith('py:/site/')
+const file = (input: string) => virtualFile(pythonPath(input))
+const virtualFile = (path: string) =>
+  path.startsWith('py:/site/') || path.startsWith('py:/runtime/')
     ? path.slice(3)
     : path.startsWith('py:/')
       ? stubs + path.slice(4)
@@ -41,10 +43,17 @@ function pathOf(url: string) {
   const name = decodeURIComponent(new URL(url).pathname)
   if (name.startsWith(project)) return name.slice(project.length)
   if (name.startsWith(stubs)) return 'py:/' + name.slice(stubs.length)
-  if (name.startsWith(site)) return 'py:' + name
+  if (name.startsWith('/runtime/') || name.startsWith(site)) return 'py:' + name
 }
 const library = (path: string) => path.startsWith('py:/')
-const docs = (index: ProjectIndex) => [...index.contents].filter(([p]) => family(p) === 'py')
+const docs = (index: ProjectIndex, env?: PythonEnvironment) =>
+  [...index.contents].filter(
+    ([p]) =>
+      !library(p) &&
+      family(p) === 'py' &&
+      (!env?.module || p.startsWith(env.module + '/')) &&
+      !env?.exclude?.some((root) => p.startsWith(root + '/')),
+  )
 const rootUri = 'file:///project'
 
 // One foreground server and its background analysis worker per project, created
@@ -90,11 +99,11 @@ export class PythonService {
   private async start() {
     await this.rpc.wait('boot', { type: 'feather/load', url: serverUrl })
     this.rpc.send({ type: 'browser/boot', mode: 'foreground' })
-    this.disk = new Map(docs(this.index))
+    this.disk = new Map(docs(this.index, this.env))
     const files: Record<string, string> = {}
     for (const [p, text] of this.disk) files[file(p)] = text
     for (const [p, text] of Object.entries(this.env?.files ?? {})) files[site + p] = text
-    const { analysis } = pythonConfig(this.index.contents)
+    const { analysis } = pythonConfig(this.index.contents, this.env?.module)
     files[project + 'pyrightconfig.json'] = JSON.stringify({
       typeCheckingMode: analysis.typeCheckingMode,
       pythonVersion: this.env?.version ?? analysis.pythonVersion,
@@ -121,8 +130,15 @@ export class PythonService {
     })
     this.rpc.notify('initialized', {})
   }
+  private scoped(path: string) {
+    return this.env?.module && library(path)
+      ? 'py:/env/' + encodeURIComponent(this.env.module) + '/' + pythonPath(path).slice(4)
+      : path
+  }
   async source(path: string): Promise<string | undefined> {
-    if (!library(path)) return this.index.contents.get(path)
+    if (!library(path) || pythonPath(path).startsWith('py:/runtime/'))
+      return this.index.contents.get(path) ?? this.index.contents.get(this.scoped(path))
+    path = pythonPath(path)
     if (path.startsWith('py:/site/')) return this.env?.files[path.slice('py:/site/'.length)]
     await this.ready
     if (!this.sources.has(path)) {
@@ -159,11 +175,11 @@ export class PythonService {
     await this.ready
     // Keep unmodified dependencies closed. Every changed buffer, including
     // editors in other panes, must be visible before the next LSP request.
-    for (const [p, text] of docs(this.index))
+    for (const [p, text] of docs(this.index, this.env))
       if (p !== path && text !== this.disk.get(p)) this.update(p, text)
     const text = await this.source(path)
     if (text === undefined) throw Error('Missing Python document')
-    if (!library(path)) this.update(path, text)
+    if (!library(path) || pythonPath(path).startsWith('py:/runtime/')) this.update(path, text)
     return new Lines(text)
   }
   private async query<T>(op: string, path: string, pos: number, extra = {}) {
@@ -280,7 +296,7 @@ export class PythonService {
             continue
           }
         }
-        results.set(path + ':' + from, { path, from, to })
+        results.set(path + ':' + from, { path: this.scoped(path), from, to })
       }
     }
     return [...results.values()]

@@ -1,4 +1,3 @@
-import { assist } from '../language/assistance'
 import { bindings, stroke, type Keymap } from '../input/keymap'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags as t } from '@lezer/highlight'
@@ -66,7 +65,7 @@ export function assistance(wb: Workbench, path: string, auto: boolean): Extensio
     wb.sync()
     try {
       const client = wb.client
-      const options = await assist(wb, 'complete', path, ctx.pos)
+      const options = await wb.services.request('completion', path, ctx.pos)
       if (client !== wb.client || (ctx.view && ctx.view.state.doc !== ctx.state.doc)) return null
       if (ctx.aborted || !options.length) return null
       return {
@@ -131,11 +130,17 @@ export function navigation(wb: Workbench, path: string, map: Keymap): Extension 
     hoverTooltip(
       async (view, pos) => {
         const word = view.state.wordAt(pos)
-        if (wb.candidates || !word || view.state.doc.length > 500000 || !hasAnalysis(path)) return null
+        if (
+          wb.candidates ||
+          !word ||
+          view.state.doc.length > 500000 ||
+          !wb.services.supports(path, 'hover')
+        )
+          return null
         wb.sync()
         const doc = view.state.doc,
           client = wb.client
-        const info = await assist(wb, 'hover', path, pos).catch(() => '')
+        const info = await wb.services.request('hover', path, pos).catch(() => '')
         if (view.state.doc !== doc || wb.client !== client || wb.editor !== view) return null
         if (!info || wb.candidates) return null
         return {

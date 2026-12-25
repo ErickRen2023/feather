@@ -73,3 +73,15 @@ it('recognizes manifests without evaluating plugins or using external paths', ()
     pythonVersion: '3.11',
   })
 })
+
+it('reads scoped Poetry, uv and Pipenv declarations and isolates module paths', () => {
+  const text =
+    '[tool.poetry]\npackages=[{include="app",from="lib"}]\n[tool.poetry.dependencies]\npython="^3.10"\nhttpx="^0.28"\n[dependency-groups]\ndev=["ruff"]\n[tool.uv]\ndev-dependencies=["pytest"]'
+  expect(declaredDependencies('backend/pyproject.toml', text)).toEqual(['ruff', 'pytest', 'httpx ^0.28'])
+  expect(
+    declaredDependencies('other/Pipfile', '[packages]\nrequests="*"\n[dev-packages]\nblack="==25"'),
+  ).toEqual(['requests', 'black ==25'])
+  expect(
+    pythonConfig(new Map([['backend/pyproject.toml', text]]), 'backend').analysis.extraPaths,
+  ).toEqual(['./backend/.', './backend/src', './backend/lib'])
+})

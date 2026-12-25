@@ -686,3 +686,42 @@
     width: 100%;
   }
 }
+.reading-tools label {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  font-size: 13px;
+}
+.reading-tools input,
+.reading-tools textarea {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--chrome);
+  padding: 6px 9px;
+}
+.reading-tools .error,
+.reading-tools small {
+  overflow-wrap: anywhere;
+}
+.status .reading-status {
+  max-width: 240px;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 960px) {
+  .status .reading-status {
+    max-width: 110px;
+  }
+}
+.reading-tools label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+}
+.reading-tools input[type='checkbox'] {
+  width: auto;
+}

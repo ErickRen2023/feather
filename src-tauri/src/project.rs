@@ -147,16 +147,28 @@ impl Root {
         Ok(())
     }
 
-    // Keep the same limits, ignores and symlink rules for the tree and Maven.
-    // A periodic POM probe does not need sizes or a snapshot of all source files.
-    pub(crate) fn walk(
+    // Project discovery skips bundled tools and dependencies without hiding
+    // them from the file tree. Keep in sync with projectFile in demand.ts.
+    pub(crate) fn walk_projects(
         &self,
+        mut descend: impl FnMut(&Path) -> bool,
         visit: impl FnMut(&str, bool, &fs::DirEntry),
     ) -> Result<bool, String> {
-        self.walk_filtered(|_| true, visit)
+        self.walk_filtered(
+            |path| {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                !name.starts_with('.')
+                    && !matches!(
+                        name,
+                        "vendor" | "third_party" | "vcpkg_installed" | "lua_modules" | "testdata"
+                    )
+                    && descend(path)
+            },
+            visit,
+        )
     }
 
-    pub(crate) fn walk_filtered(
+    fn walk_filtered(
         &self,
         mut descend: impl FnMut(&Path) -> bool,
         mut visit: impl FnMut(&str, bool, &fs::DirEntry),
@@ -202,55 +214,93 @@ impl Root {
         Ok(false)
     }
 
-    // Only walk declaration trees of packages imported by project sources.
-    // Never invoke npm or execute a module to discover its types.
+    /// Probe only filenames requested by the TypeScript resolver. Links may
+    /// enter another package in the same selected workspace (including pnpm's
+    /// hidden store). This exception never applies to ordinary reads or writes.
     pub fn script_types(
         &self,
-        packages: Vec<String>,
+        paths: Vec<String>,
     ) -> Result<std::collections::BTreeMap<String, String>, String> {
-        self.directory()?;
+        let base = self.directory()?;
         let mut files = std::collections::BTreeMap::new();
-        let mut count = 0;
         let mut bytes = 0;
-        for package in packages.into_iter().take(120) {
-            let mut pending = vec![format!("node_modules/{package}")];
-            while let Some(dir) = pending.pop() {
-                let Ok(base) = self.resolve(&dir) else {
-                    continue;
+        for path in paths.into_iter().take(512) {
+            if !path.split('/').any(|s| s == "node_modules")
+                || path.contains(['\\', ':', '\0'])
+                || path.len() > 2048
+                || path
+                    .split('/')
+                    .any(|s| matches!(s, "" | "." | ".." | ".git"))
+                || !matches!(
+                    path.rsplit('.').next(),
+                    Some(
+                        "ts" | "tsx"
+                            | "mts"
+                            | "cts"
+                            | "js"
+                            | "jsx"
+                            | "mjs"
+                            | "cjs"
+                            | "json"
+                            | "vue"
+                            | "map"
+                    )
+                )
+            {
+                continue;
+            }
+            // pnpm stores a package's dependencies alongside its real directory.
+            // Retain the logical node_modules chain in the language service.
+            let Ok(real) = base.join(&path).canonicalize().or_else(|err| {
+                let Some((prefix, tail)) = path.rsplit_once("/node_modules/") else {
+                    return Err(err);
                 };
-                let Ok(entries) = fs::read_dir(base) else {
-                    continue;
-                };
-                for entry in entries.flatten() {
-                    count += 1;
-                    if count > 5000 || bytes > 8_000_000 {
-                        return Ok(files);
-                    }
-                    let Ok(kind) = entry.file_type() else {
-                        continue;
-                    };
-                    let Ok(name) = entry.file_name().into_string() else {
-                        continue;
-                    };
-                    if name.starts_with('.') || name == "node_modules" {
-                        continue;
-                    }
-                    let path = format!("{dir}/{name}");
-                    if kind.is_dir() && path.matches('/').count() < 15 {
-                        pending.push(path)
-                    } else if kind.is_file()
-                        && (name == "package.json"
-                            || [".d.ts", ".d.cts", ".d.mts"]
-                                .iter()
-                                .any(|ext| name.ends_with(ext)))
-                        && entry.metadata().is_ok_and(|m| m.len() <= 2_000_000)
-                    {
-                        if let Ok(text) = self.read(&path) {
-                            bytes += text.len();
-                            files.insert(path, text);
-                        }
-                    }
+                if !prefix.split('/').any(|s| s == "node_modules") {
+                    return Err(err);
                 }
+                let pkg = base.join(prefix).canonicalize()?;
+                let Some(mut siblings) = pkg.parent() else {
+                    return Err(err);
+                };
+                if siblings
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('@'))
+                {
+                    let Some(parent) = siblings.parent() else {
+                        return Err(err);
+                    };
+                    siblings = parent;
+                }
+                if !siblings.ends_with("node_modules")
+                    || !siblings.starts_with(base)
+                    || !siblings.components().any(|p| p.as_os_str() == ".pnpm")
+                {
+                    return Err(err);
+                }
+                siblings.join(tail).canonicalize()
+            }) else {
+                continue;
+            };
+            let Ok(relative) = real.strip_prefix(base) else {
+                continue;
+            };
+            let Some(name) = relative.to_str() else {
+                continue;
+            };
+            let name = name.replace('\\', "/");
+            if name
+                .split('/')
+                .any(|p| matches!(p, ".git" | ".ssh" | ".env"))
+                || Path::new(&name).extension() != Path::new(&path).extension()
+                || !real
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() + bytes <= 8_000_000)
+            {
+                continue;
+            }
+            if let Ok(text) = self.read(&name) {
+                bytes += text.len() as u64;
+                files.insert(path, text);
             }
         }
         Ok(files)
@@ -259,11 +309,14 @@ impl Root {
     pub fn poms(&self) -> Result<Vec<String>, String> {
         self.directory()?;
         let mut poms = vec![];
-        self.walk(|relative, folder, child| {
-            if !folder && child.file_name() == "pom.xml" {
-                poms.push(relative.replace('\\', "/"));
-            }
-        })?;
+        self.walk_projects(
+            |_| true,
+            |relative, folder, child| {
+                if !folder && child.file_name() == "pom.xml" {
+                    poms.push(relative.replace('\\', "/"));
+                }
+            },
+        )?;
         poms.sort_by_cached_key(|p| (p.matches('/').count(), p.clone()));
         Ok(poms)
     }
@@ -281,15 +334,18 @@ impl Root {
                 read_only: meta.permissions().readonly(),
             });
         } else {
-            truncated = self.walk(|relative, folder, child| {
-                let meta = (!folder).then(|| child.metadata().ok()).flatten();
-                entries.push(Entry {
-                    path: relative.replace('\\', "/"),
-                    folder,
-                    size: meta.as_ref().map_or(0, fs::Metadata::len),
-                    read_only: meta.is_some_and(|m| m.permissions().readonly()),
-                });
-            })?;
+            truncated = self.walk_filtered(
+                |_| true,
+                |relative, folder, child| {
+                    let meta = (!folder).then(|| child.metadata().ok()).flatten();
+                    entries.push(Entry {
+                        path: relative.replace('\\', "/"),
+                        folder,
+                        size: meta.as_ref().map_or(0, fs::Metadata::len),
+                        read_only: meta.is_some_and(|m| m.permissions().readonly()),
+                    });
+                },
+            )?;
             let git = self.path.join(".git");
             let head = git.join("HEAD");
             if git.symlink_metadata().is_ok_and(|m| m.is_dir())
@@ -512,6 +568,9 @@ mod tests {
             "app/src/Main.java",
             "app/pom.xml",
             "app/target/pom.xml",
+            ".tools/examples/pom.xml",
+            "app/vendor/example/pom.xml",
+            "app/third_party/demo/pom.xml",
             "pom.xml",
             "apps/pom.xml/empty",
         ] {
@@ -522,6 +581,48 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(dir.path().join("app"), dir.path().join("link")).unwrap();
         assert_eq!(root.poms().unwrap(), ["pom.xml", "app/pom.xml"]);
+        assert!(root
+            .list()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.path == ".tools/examples/pom.xml"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn script_probes_allow_only_in_tree_linked_sources() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let root = Root::new(d.path().into(), false).unwrap();
+        let modules = d.path().join("node_modules");
+        let store = modules.join(".pnpm/p@1/node_modules/p");
+        fs::create_dir_all(&store).unwrap();
+        fs::write(store.join("index.d.ts"), "export type Rain = boolean").unwrap();
+        symlink(&store, modules.join("p")).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        fs::write(other.path().join("index.d.ts"), "private").unwrap();
+        symlink(other.path(), modules.join("outside")).unwrap();
+        let nested = "node_modules/p/node_modules/q/index.d.ts";
+        let sibling = store.parent().unwrap().join("q");
+        fs::create_dir(&sibling).unwrap();
+        fs::write(sibling.join("index.d.ts"), "export type Temp=number").unwrap();
+        assert_eq!(
+            root.script_types(vec![nested.into()]).unwrap()[nested],
+            "export type Temp=number"
+        );
+        let good = "node_modules/p/index.d.ts";
+        let result = root
+            .script_types(vec![
+                good.into(),
+                "node_modules/outside/index.d.ts".into(),
+                "node_modules/../index.d.ts".into(),
+            ])
+            .unwrap();
+        assert_eq!(result.len(), 1);
+        assert!(result.contains_key(good));
+        assert!(root.read(good).is_err());
+        assert!(root.save(good, None, "").is_err());
     }
 
     #[test]

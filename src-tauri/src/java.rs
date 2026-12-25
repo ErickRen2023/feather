@@ -37,7 +37,14 @@ struct Completion {
     kind: String,
 }
 #[derive(Debug, Serialize)]
+struct Location {
+    path: String,
+    from: u32,
+    to: u32,
+}
+#[derive(Debug, Serialize)]
 pub struct Report {
+    locations: Vec<Location>,
     issues: Vec<Issue>,
     target: Option<Target>,
     entries: Vec<LibraryEntry>,
@@ -137,6 +144,21 @@ fn report(reader: &mut impl Read) -> io::Result<Report> {
         hover: string(reader)?,
         signature: string(reader)?,
         active: number(reader)?,
+        locations: {
+            let n = number(reader)?;
+            if n > 10000 {
+                return Err(io::Error::other(tr("java.response")));
+            }
+            (0..n)
+                .map(|_| {
+                    Ok(Location {
+                        path: string(reader)?,
+                        from: number(reader)?,
+                        to: number(reader)?,
+                    })
+                })
+                .collect::<io::Result<_>>()?
+        },
         issues,
         target,
         entries,
@@ -315,6 +337,7 @@ impl Service {
         root: Option<&crate::project::Root>,
         model: &crate::maven::Model,
         query: Query,
+        confirm: impl FnOnce() -> bool,
     ) -> Result<Option<Report>, String> {
         let Some((jdk, cp)) = ClassPath::resolve(dir, root, model, &query)? else {
             return Ok(None);
@@ -326,7 +349,7 @@ impl Service {
             .as_ref()
             .is_some_and(|t| t.path.starts_with("api:/"))
         {
-            if let Ok(cfr) = crate::download::cfr(&cp.tools) {
+            if let Ok(cfr) = crate::download::cfr(&cp.tools, confirm) {
                 return self
                     .request(&jdk, project, &query, &cp, Some(&cfr))
                     .map(Some);
@@ -351,7 +374,12 @@ impl Service {
         } = query;
         if (matches!(
             operation,
-            Operation::Analyze | Operation::Complete | Operation::Hover | Operation::Signature
+            Operation::Analyze
+                | Operation::Complete
+                | Operation::Hover
+                | Operation::Signature
+                | Operation::References
+                | Operation::Implementation
         ) && !path.to_ascii_lowercase().ends_with(".java"))
             || path.len() > 4096
             || text.len() > 5 * 1024 * 1024
@@ -361,18 +389,24 @@ impl Service {
         }
         let mut data = Vec::new();
         let position = match operation {
-            Operation::Analyze | Operation::Complete | Operation::Hover | Operation::Signature => {
-                pos.unwrap_or(u32::MAX)
-            }
+            Operation::Analyze
+            | Operation::Complete
+            | Operation::Hover
+            | Operation::Signature
+            | Operation::References
+            | Operation::Implementation => pos.unwrap_or(u32::MAX),
             Operation::Roots => (-2i32) as u32,
             Operation::Children => (-3i32) as u32,
             Operation::Open => (-4i32) as u32,
+            Operation::KotlinSources => (-5i32) as u32,
         };
         data.extend_from_slice(&position.to_be_bytes());
         data.push(match operation {
             Operation::Complete => 1,
             Operation::Hover => 2,
             Operation::Signature => 3,
+            Operation::References => 4,
+            Operation::Implementation => 5,
             _ => 0,
         });
         data.extend_from_slice(&u32::from(jdk.release.unwrap_or(0)).to_be_bytes());
@@ -404,6 +438,44 @@ impl Service {
                 lib.source.as_deref().and_then(Path::to_str).unwrap_or(""),
             );
             put(&mut data, &lib.name);
+        }
+        // Explicit navigation snapshots include dirty editors. Keep each
+        // attribution run inside the module's source set and memory budget.
+        let mut snapshots = Vec::new();
+        let mut bytes = 0;
+        if let Some(base) = project {
+            for (name, source) in &query.snapshots {
+                if name == path
+                    || !name.ends_with(".java")
+                    || name.ends_with("module-info.java")
+                    || name.len() > 4096
+                    || name.contains([':', '\\'])
+                    || Path::new(name)
+                        .components()
+                        .any(|c| !matches!(c, std::path::Component::Normal(_)))
+                {
+                    continue;
+                }
+                if cp.managed
+                    && !cp
+                        .sources
+                        .iter()
+                        .chain(&cp.callers)
+                        .any(|dir| base.join(name).starts_with(dir))
+                {
+                    continue;
+                }
+                bytes += source.len();
+                if bytes > 10 * 1024 * 1024 || snapshots.len() == 800 {
+                    break;
+                }
+                snapshots.push((name, source));
+            }
+        }
+        data.extend_from_slice(&(snapshots.len() as u32).to_be_bytes());
+        for (name, source) in snapshots {
+            put(&mut data, name);
+            put(&mut data, source)
         }
         self.with_process(&jdk.home, |process| {
             if jdk
@@ -571,7 +643,10 @@ mod tests {
             .unwrap()
             .path
             .ends_with("/java/io/PrintStream.java"));
-        assert!(scan(good, good.rfind("describe")).target.is_none());
+        let local = scan(good, good.rfind("describe")).target.unwrap();
+        let declaration = good.find("describe(double").unwrap() as u32;
+        assert_eq!(local.path, "tools/Station.java");
+        assert_eq!((local.from, local.to), (declaration, declaration + 8));
         assert!(!scan("class Station { String broken = ; }", None)
             .issues
             .is_empty());

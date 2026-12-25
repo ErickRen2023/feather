@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { tr } from '../i18n'
 import type { Issue } from '../language/model'
 import type { Storage } from './storage'
+import { projectFile } from './demand'
 
 export type Config = {
   home: string
@@ -77,7 +78,8 @@ export function detectMaven() {
 export function mavenLabel(installation: Installation) {
   return tr(`maven.detect.${installation.source}`, { version: installation.version ?? '' }).trim()
 }
-export const isPom = (path: string) => path === 'pom.xml' || path.endsWith('/pom.xml')
+export const isPom = (path: string) =>
+  (path === 'pom.xml' || path.endsWith('/pom.xml')) && projectFile(path)
 
 // Maven's input locations are 1-based. Restrict the diagnostic to the actual
 // XML value or opening tag, including POMs formatted on a single line.

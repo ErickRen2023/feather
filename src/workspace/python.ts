@@ -1,9 +1,17 @@
 import { invoke } from '@tauri-apps/api/core'
 import { tr } from '../i18n'
-import { family, parent, fileName, type Location, type PythonEnvironment } from '../language/model'
+import {
+  pythonPath,
+  family,
+  parent,
+  fileName,
+  type Location,
+  type PythonEnvironment,
+} from '../language/model'
 import type { LanguageClient } from '../language/client'
 import type { Workbench, Buffer } from './workbench'
 import type { Storage } from './storage'
+import { projectFile } from './demand'
 
 type Preferences = { interpreter: string; indent: number; format: boolean; args: string; cwd: string }
 type Operation = 'activate' | 'create' | 'install' | 'bootstrapPip' | 'refresh'
@@ -81,24 +89,37 @@ export class PythonSession {
   log: string[] = []
   status: Result['status'] | 'idle' | 'running' = 'idle'
   code?: number
-  constructor(private wb: Workbench) {
+  constructor(
+    private wb: Workbench,
+    readonly module = '',
+  ) {
     this.project = wb.project
-    if (this.project.bookmarkId) this.key = 'feather.python.' + this.project.bookmarkId
+    if (this.project.bookmarkId)
+      this.key = 'feather.python.' + this.project.bookmarkId + (module ? '.' + module : '')
     this.settings = preferences(this.key)
     if (this.native && this.detected) void this.discover()
   }
   get native() {
     return this.project.nativeId !== undefined && !this.project.single
   }
+  get prefix() {
+    return this.module ? this.module + '/' : ''
+  }
   get manifests() {
     return this.project.entries.filter(
       (e) =>
         !e.folder &&
-        /(^|\/)(?:pyproject\.toml|pyrightconfig\.json|requirements[^/]*\.txt)$/i.test(e.path),
+        parent(e.path) === this.module &&
+        /(^|\/)(?:pyproject\.toml|pyrightconfig\.json|requirements[^/]*\.txt|Pipfile|uv\.lock|poetry\.lock)$/i.test(
+          e.path,
+        ),
     )
   }
   get detected() {
-    return this.manifests.length > 0 || this.project.entries.some((e) => !e.folder && isPython(e.path))
+    return (
+      this.manifests.length > 0 ||
+      this.project.entries.some((e) => !e.folder && isPython(e.path) && projectFile(e.path))
+    )
   }
   get selected() {
     if (this.settings.interpreter) return this.settings.interpreter
@@ -115,7 +136,10 @@ export class PythonSession {
     return this.runtime?.venv && this.runtime.prefix === this.projectVenv?.path
   }
   private request<T>(request: object) {
-    return invoke<T>('python_action', { id: this.project.nativeId, request })
+    return invoke<T>('python_action', {
+      id: this.project.nativeId,
+      request: this.module ? { kind: 'scope', module: this.module, request } : request,
+    })
   }
   configure(patch: Partial<Preferences>) {
     this.settings = { ...this.settings, ...patch }
@@ -130,7 +154,16 @@ export class PythonSession {
   async discover() {
     if (!this.native || this.disposed || this.busy) return
     const ticket = ++this.scan
-    const folders = new Set(this.manifests.map((e) => parent(e.path)).filter(Boolean))
+    const folders = new Set(
+      this.module
+        ? []
+        : this.project.entries
+            .filter(
+              (e) => /(pyproject\.toml|requirements.txt|Pipfile)$/.test(e.path) && projectFile(e.path),
+            )
+            .map((e) => parent(e.path))
+            .filter(Boolean),
+    )
     try {
       const data = await this.request<Discovery>({
         kind: 'probe',
@@ -167,7 +200,7 @@ export class PythonSession {
     try {
       if (
         kind === 'install' &&
-        this.wb.tabs.some((b) => b.path === 'requirements.txt' && this.wb.needsSave(b))
+        this.wb.tabs.some((b) => b.path === this.prefix + 'requirements.txt' && this.wb.needsSave(b))
       )
         throw Error(tr('py.saveRequirements'))
       const runtime = await this.request<Interpreter>({ kind, interpreter })
@@ -196,8 +229,8 @@ export class PythonSession {
     this.imports.clear()
     this.snapshot = undefined
     this.configured = undefined
-    this.wb.client.python({ files: {}, modules: [] })
-    this.wb.invalidateLibraries('python')
+    if (this.wb.python === this) this.activate()
+    this.wb.invalidateLibraries('python', this.module)
   }
   async deactivate() {
     this.scan++
@@ -213,7 +246,33 @@ export class PythonSession {
   }
   // Analyze the selected environment's imported packages without executing
   // their __init__.py. Rebuild the virtual file system only when imports grow.
+  private scoped(env: PythonEnvironment): PythonEnvironment {
+    return {
+      ...env,
+      module: this.module,
+      exclude: this.wb.registry.projects
+        .filter(
+          (p) =>
+            p.language === 'Python' &&
+            p.root &&
+            p.root !== this.module &&
+            p.root.startsWith(this.prefix),
+        )
+        .map((p) => p.root),
+    }
+  }
+  activate() {
+    this.configured = this.wb.client
+    this.configured.python(this.scoped(this.snapshot ?? { files: {}, modules: [] }))
+  }
   async prepare() {
+    if (this.wb.python !== this) return
+    if (
+      !this.runtime &&
+      this.configured !== this.wb.client &&
+      this.wb.registry.projects.some((p) => p.language === 'Python' && p.root)
+    )
+      this.activate()
     const runtime = this.runtime
     if (!runtime || this.disposed) return
     while (this.loading) {
@@ -223,7 +282,8 @@ export class PythonSession {
     const available = new Set(runtime.modules)
     const modules = new Set(this.loaded)
     for (const [path, text] of this.wb.documents) {
-      if (!isPython(path)) continue
+      if (!isPython(path) || (this.wb.registry.owner(path, 'Python')?.root ?? '') !== this.module)
+        continue
       let parsed = this.imports.get(path)
       if (parsed?.text !== text)
         this.imports.set(path, (parsed = { text, names: importedModules(text) }))
@@ -253,8 +313,7 @@ export class PythonSession {
       this.configured !== this.wb.client &&
       !this.disposed
     ) {
-      this.configured = this.wb.client
-      this.configured.python(this.snapshot)
+      if (this.wb.python === this) this.activate()
     }
   }
   async format(b: Buffer, organize = false) {
@@ -278,16 +337,26 @@ export class PythonSession {
   children(path: string) {
     return this.request<Entry[]>({ kind: 'children', path })
   }
+  path(key: string) {
+    return this.module
+      ? 'py:/env/' + encodeURIComponent(this.module) + '/' + pythonPath(key).slice(4)
+      : key
+  }
   source(path: string) {
+    path = pythonPath(path)
     if (path.startsWith('py:/runtime/'))
       return this.request<string>({ kind: 'read', path: path.slice('py:/runtime/'.length) })
     return this.wb.client.ask('source', path)
   }
   async implementation(hit: Location): Promise<Location> {
     const runtime = this.runtime
-    if (!runtime || !hit.path.startsWith('py:/stdlib/') || !hit.path.endsWith('.pyi')) return hit
-    const rel = hit.path.slice('py:/stdlib/'.length, -1)
-    const path = 'py:/runtime/0/' + rel
+    const key = pythonPath(hit.path)
+    if (!runtime || !key.endsWith('.pyi') || !/^py:\/(site|stdlib)\//.test(key)) return hit
+    const path = this.path(
+      key.startsWith('py:/site/')
+        ? key.slice(0, -1)
+        : 'py:/runtime/0/' + key.slice('py:/stdlib/'.length, -1),
+    )
     // A stub and its implementation use different offsets. Match the
     // declaration and its owner; keep the exact stub if no unique match exists.
     try {
@@ -327,7 +396,9 @@ export class PythonSession {
       this.wb.notify()
     }
     try {
-      const buffers = this.wb.tabs.filter((b) => !b.library && isPython(b.path))
+      const buffers = this.wb.tabs.filter(
+        (b) => !b.library && isPython(b.path) && b.path.startsWith(this.prefix),
+      )
       await this.wb.flushAutoSave(buffers)
       if (this.disposed) return
       if (buffers.some((b) => this.wb.needsSave(b))) throw Error(tr('py.saveFirst'))
@@ -340,7 +411,14 @@ export class PythonSession {
             })
       }, 180)
       const { args, cwd } = this.settings
-      const result = await this.request<Result>({ kind: 'run', action, path, args, cwd, env: this.env })
+      const result = await this.request<Result>({
+        kind: 'run',
+        action,
+        path: path.slice(this.prefix.length),
+        args,
+        cwd,
+        env: this.env,
+      })
       await poll
       append(result.log)
       this.status = result.status

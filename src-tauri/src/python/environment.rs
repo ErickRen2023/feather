@@ -575,6 +575,7 @@ mod tests {
             exe,
             venv: Some(dir),
             roots: vec![],
+            editable: BTreeMap::new(),
         };
         assert!(project_venv(&root, &runtime).is_err());
     }

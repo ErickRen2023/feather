@@ -1,3 +1,4 @@
+import { profile, type Profile } from './capabilities'
 import {
   LanguageDescription,
   LanguageSupport,
@@ -10,6 +11,7 @@ import { referenceProvider, type ReferenceProvider } from './references'
 export type LanguagePlugin = {
   id: string
   extensions: readonly string[]
+  profile: Profile
   engine: 'typescript' | 'index' | 'syntax'
   references: ReferenceProvider
   load: LanguageDescription['load']
@@ -30,6 +32,7 @@ function language(
   const description = LanguageDescription.of({ name: id, extensions, load, filename })
   return {
     id,
+    profile: profile(id),
     extensions,
     engine,
     filename,
@@ -106,13 +109,13 @@ export const plugins = [
     /^\.(bashrc|zshrc|profile)$/,
   ),
   language('SQL', 'sql', 'syntax', () => import('@codemirror/lang-sql').then((m) => m.sql())),
-  language('Swift', 'swift', 'syntax', () =>
+  language('Swift', 'swift swiftinterface', 'syntax', () =>
     import('@codemirror/legacy-modes/mode/swift').then((m) => legacy(m.swift)),
   ),
   language('TOML', 'toml', 'syntax', () =>
     import('@codemirror/legacy-modes/mode/toml').then((m) => legacy(m.toml)),
   ),
-  language('Vue', 'vue', 'syntax', () => import('@codemirror/lang-vue').then((m) => m.vue())),
+  language('Vue', 'vue', 'typescript', () => import('@codemirror/lang-vue').then((m) => m.vue())),
   language('XML', 'xml xsl xsd svg', 'syntax', () =>
     import('@codemirror/lang-xml').then((m) => m.xml()),
   ),
@@ -124,6 +127,7 @@ const byExtension = new Map(
 const byName = plugins.filter((p) => p.filename)
 export function pluginFor(path: string): LanguagePlugin | undefined {
   const name = fileName(path)
+  if (!name.includes('.') && /^external:\/(cpp|c)\//.test(path)) return byExtension.get('cpp')
   return (
     byName.find((p) => p.filename!.test(name)) ??
     (name.includes('.') ? byExtension.get(ext(name)) : undefined)

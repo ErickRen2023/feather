@@ -16,12 +16,16 @@ mod java_settings;
 mod job;
 #[path = "../src/libraries.rs"]
 mod libraries;
+#[path = "../src/lsp.rs"]
+mod lsp;
 #[path = "../src/maven/mod.rs"]
 mod maven;
 #[path = "../src/project.rs"]
 mod project;
 #[path = "../src/python.rs"]
 mod python;
+#[path = "../src/reading/mod.rs"]
+mod reading;
 use serde_json::{json, Value};
 
 struct Desktop {
@@ -30,6 +34,7 @@ struct Desktop {
     maven: maven::Service,
     go: go::Service,
     python: python::Service,
+    reading: reading::Service,
     config: std::path::PathBuf,
 }
 
@@ -64,6 +69,12 @@ fn handle(desktop: &Desktop, input: Value) -> Result<Value, String> {
                 |home| java::Service::default().releases(home)
             )?)
         }
+        "reading_action" => desktop.reading.action(
+            root,
+            config,
+            serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?,
+            |_| input["readingTrust"].as_bool().unwrap_or(true),
+        )?,
         "python_action" => desktop.python.action(
             root,
             serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?,
@@ -79,20 +90,25 @@ fn handle(desktop: &Desktop, input: Value) -> Result<Value, String> {
             root,
             config,
             serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?,
-            || true,
+            || input["buildTrust"].as_bool().unwrap_or(true),
         )?,
-        "java_analyze" => json!(desktop.java.query(
-            config,
-            Some(root),
-            &desktop.maven.model(root.id),
-            serde_json::from_value(input["query"].clone()).map_err(|e| e.to_string())?
-        )?),
+        "java_analyze" => {
+            let query =
+                serde_json::from_value(input["query"].clone()).map_err(|e| e.to_string())?;
+            json!(desktop.java.query(
+                config,
+                Some(root),
+                &desktop.maven.classpath(root.id, &query),
+                query,
+                || input["cfrTrust"].as_bool().unwrap_or(true)
+            )?)
+        }
         "git_action" => json!(git::run(
             root,
             serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?
         )?),
         "script_types" => json!(root.script_types(
-            serde_json::from_value(input["packages"].clone()).map_err(|e| e.to_string())?
+            serde_json::from_value(input["paths"].clone()).map_err(|e| e.to_string())?
         )?),
         "read_file" => json!(root.read(path)?),
         "read_image" => json!(root.read_image(path)?),
@@ -123,7 +139,10 @@ fn main() {
     go.reset(root.id);
     let python = python::Service::default();
     python.reset(root.id);
+    let reading = reading::Service::default();
+    reading.reset(root.id);
     let desktop = Desktop {
+        reading,
         python,
         root,
         config,

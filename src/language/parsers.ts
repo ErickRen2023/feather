@@ -3,6 +3,7 @@ import { ext, family } from './model'
 
 type Parsers = { default: Parser; [suffix: string]: Parser }
 const loaders: Record<string, () => Promise<Parsers>> = {
+  vue: async () => ({ default: (await import('@codemirror/lang-vue')).vueLanguage.parser }),
   md: async () => ({ default: (await import('@lezer/markdown')).parser }),
   py: async () => ({ default: (await import('@lezer/python')).parser }),
   java: async () => ({ default: (await import('@lezer/java')).parser }),

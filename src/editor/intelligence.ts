@@ -1,5 +1,4 @@
 import { isolateHistory } from '@codemirror/commands'
-import { assist } from '../language/assistance'
 import { syntaxTree } from '@codemirror/language'
 import { StateEffect, StateField, type EditorState } from '@codemirror/state'
 import {
@@ -128,9 +127,11 @@ export function symbolHints(wb: Workbench, path: string, auto: boolean) {
               wb.sync()
               const client = wb.client
               const info = call
-                ? await assist(wb, 'signature', path, pos).catch(() => undefined)
+                ? await wb.services.request('signatureHelp', path, pos).catch(() => undefined)
                 : undefined
-              const locations = call ? [] : await assist(wb, 'highlight', path, pos).catch(() => [])
+              const locations = call
+                ? []
+                : await wb.services.request('documentHighlight', path, pos).catch(() => [])
               if (rev !== this.revision || view !== wb.editor || client !== wb.client || !view.hasFocus)
                 return
               const marks = Decoration.set(

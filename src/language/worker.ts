@@ -2,7 +2,14 @@ import { pythonConfig } from './pythonConfig'
 import { validate } from './validation'
 import { prepareParser } from './parsers'
 import { ProjectIndex } from './indexer'
-import { family, type PythonEnvironment, type Change, type Request, type RequestMap } from './model'
+import {
+  family,
+  isScript,
+  type PythonEnvironment,
+  type Change,
+  type Request,
+  type RequestMap,
+} from './model'
 import type { ScriptService } from './typescript'
 
 import { relatedLocations, type RelatedScope } from './related'
@@ -42,7 +49,10 @@ let scripts: ScriptService | undefined
 let loading: Promise<ScriptService> | undefined
 async function answer({ action, path, pos, query }: Request): Promise<RequestMap[keyof RequestMap]> {
   if (action === 'symbols') {
-    const paths = [...index.contents.keys()].filter((p) => !p.startsWith('node_modules/'))
+    const external = (p: string) => p.includes(':/') || p.split('/').includes('node_modules')
+    const paths = [...index.contents.keys()]
+      .filter((p) => query || !external(p))
+      .sort((a, b) => Number(external(a)) - Number(external(b)))
     await Promise.all([...new Set(paths.map(family))].map(prepareParser))
     const matches = []
     for (const file of paths)
@@ -53,7 +63,7 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
       }
     return matches
   }
-  if (family(path) !== 'js' || action === 'inspect' || action === 'outline' || action === 'resolve')
+  if (!isScript(path) || action === 'inspect' || action === 'outline' || action === 'resolve')
     await prepareParser(family(path))
   const isPython = family(path) === 'py'
   if (isPython) {
@@ -65,7 +75,7 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
         text,
         Number(query) || 4,
         action === 'organize',
-        pythonConfig(index.contents).ruff,
+        pythonConfig(index.contents, environment?.module).ruff,
       )
     }
     if (action === 'inspect')
@@ -82,7 +92,7 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
         if (action === 'highlight') return await py.highlight(path, pos)
         if (action === 'complete') return await py.complete(path, pos)
         if (action === 'hover') return await py.hover(path, pos)
-        if (action === 'definition' || action === 'references')
+        if (action === 'definition' || action === 'references' || action === 'implementation')
           return await py.locations(action, path, pos)
         if (action === 'resolve') {
           const defs = await py.locations('definition', path, pos)
@@ -112,17 +122,19 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
       }
     }
   }
-  const ts =
-    family(path) === 'js'
-      ? await (loading ??= import('./typescript').then(
-          (m) => (scripts = new m.ScriptService(index.contents)),
-        ))
-      : undefined
+  const ts = isScript(path)
+    ? await (loading ??= import('./typescript').then(
+        (m) => (scripts = new m.ScriptService(index.contents)),
+      ))
+    : undefined
+  if (ts) await ts.prepare()
   switch (action) {
+    case 'dependencies':
+      return ts!.plan(path, query, !!pos)
     case 'signature':
       return ts?.signature(path, pos)
     case 'source':
-      return index.contents.get(path)
+      return ts?.source(path) ?? index.contents.get(path)
     case 'highlight':
       return ts?.highlight(path, pos) ?? index.highlight(path, pos)
     case 'rename':
@@ -171,6 +183,8 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
         check: diagnostics ? 'ready' : ['cpp', 'rs', 'java'].includes(family(path)) ? 'partial' : 'off',
       }
     }
+    case 'implementation':
+      return ts?.implementations(path, pos) ?? index.links.implementations(path, pos)
     case 'definition':
     case 'references': {
       if (ts) return ts.locations(path, pos, action === 'references')
@@ -178,18 +192,45 @@ async function answer({ action, path, pos, query }: Request): Promise<RequestMap
     }
     case 'hover': {
       if (ts) return ts.hover(path, pos)
-      const info = index.definitions(path, pos)[0]
-      return info ? info.kind + ' ' + info.name + (info.detail ?? '') + ' · ' + info.path : ''
+      const defs = index.definitions(path, pos)
+      const info = defs.length === 1 ? defs[0] : undefined
+      if (!info) return ''
+      const source = index.contents.get(info.path) ?? ''
+      const start = source.lastIndexOf('\n', info.from - 1) + 1
+      const line = source
+        .slice(
+          start,
+          source.indexOf('\n', info.from) === -1 ? undefined : source.indexOf('\n', info.from),
+        )
+        .trim()
+        .slice(0, 300)
+      const preceding = source
+        .slice(Math.max(0, start - 1000), start)
+        .match(/(?:[ \t]*(?:\/\/\/?|#|---)\s?[^\n]*\n)+$/)?.[0]
+        ?.trim()
+      return [line || info.name, preceding, info.path].filter(Boolean).join('\n')
     }
   }
 }
 
-self.onmessage = ({ data }: { data: Request | Change | { environment: PythonEnvironment } }) => {
-  if ('environment' in data) {
+self.onmessage = ({
+  data,
+}: {
+  data: Request | Change | { environment: PythonEnvironment } | { forget: string[] }
+}) => {
+  if ('forget' in data) {
+    for (const path of data.forget) {
+      index.contents.delete(path)
+      index.files.delete(path)
+      index.links.clear(path)
+    }
+    // A package manifest can be evicted together with its declarations.
+    scripts?.forget(data.forget.filter((path) => isScript(path) || family(path) === 'json'))
+  } else if ('environment' in data) {
     environment = data.environment
     resetPython()
   } else if ('text' in data) {
-    if (data.path === 'pyproject.toml' || data.path === 'pyrightconfig.json') resetPython()
+    if (/(^|\/)(pyproject\.toml|pyrightconfig\.json)$/.test(data.path)) resetPython()
     index.update(data.path, data.text)
     scripts?.update(data.path, data.text)
   } else {

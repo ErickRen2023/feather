@@ -5,20 +5,21 @@ use super::{
     model::{Model, Module},
     sdk,
 };
-use crate::{i18n::tr, project::Root};
+use crate::{
+    i18n::tr,
+    lsp::{uri, Connection, Lines},
+    project::Root,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    io::{self, BufRead, BufReader, Write},
+    collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Command,
     sync::{
         atomic::{AtomicU64, Ordering},
-        mpsc, Arc, Mutex,
+        Arc, Mutex,
     },
-    thread,
-    time::{Duration, Instant},
 };
 use url::Url;
 
@@ -129,67 +130,27 @@ impl Lsp {
     }
 }
 
-fn uri(path: &Path) -> Result<String, String> {
-    Url::from_file_path(path)
-        .map(|u| u.into())
-        .map_err(|_| tr("file.invalidPath").into())
-}
-
-fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
-    let mut length = None;
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
-        if line.trim().is_empty() {
-            break;
-        }
-        if let Some((key, value)) = line.split_once(':') {
-            if key.eq_ignore_ascii_case("Content-Length") {
-                length = value.trim().parse::<usize>().ok();
-            }
-        }
-    }
-    let size = length
-        .filter(|&n| n <= 32 * 1024 * 1024)
-        .ok_or(io::ErrorKind::InvalidData)?;
-    let mut message = vec![0u8; size];
-    reader.read_exact(&mut message)?;
-    Ok(serde_json::from_slice(&message)?)
-}
-
 struct Session {
-    revision: Arc<AtomicU64>,
-    started: u64,
-    child: Child,
     server: PathBuf,
     cwd: PathBuf,
     env: BTreeMap<String, String>,
     tags: String,
-    replies: mpsc::Receiver<Value>,
-    disconnected: bool,
-    next: u64,
-    documents: HashMap<String, String>,
-    pull_diagnostics: bool,
-    published: HashMap<String, Value>,
+    connection: Connection,
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.child.stdin.take();
-        if matches!(self.child.try_wait(), Ok(None)) {
-            crate::job::terminate(&mut self.child);
-        }
+impl std::ops::Deref for Session {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        &self.connection
+    }
+}
+impl std::ops::DerefMut for Session {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.connection
     }
 }
 
 impl Session {
-    fn obsolete(&self) -> bool {
-        self.revision.load(Ordering::SeqCst) != self.started
-    }
-
     fn start(
         module: &Module,
         server: PathBuf,
@@ -200,12 +161,7 @@ impl Session {
         let runtime = &module.runtime;
         let root = uri(&cwd)?;
         let mut cmd = Command::new(&server);
-        cmd.arg("serve")
-            .current_dir(&cwd)
-            .envs(&runtime.env)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+        cmd.arg("serve").current_dir(&cwd).envs(&runtime.env);
         // Go treats "auto" as discovery. gopls interprets any explicit
         // non-"off" value as a literal workspace path, including "auto".
         if runtime
@@ -218,155 +174,19 @@ impl Session {
         {
             cmd.env_remove("GOWORK");
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
-        let mut child = cmd.spawn().map_err(|_| tr("go.lspFailed"))?;
-        let mut reader = BufReader::new(child.stdout.take().unwrap());
-        let (tx, replies) = mpsc::sync_channel(32);
-        let mut session = Self {
-            revision,
-            started,
-            child,
-            server,
-            cwd,
-            env: runtime.env.clone(),
-            tags: runtime.tags.clone(),
-            replies,
-            disconnected: false,
-            next: 0,
-            documents: HashMap::new(),
-            pull_diagnostics: false,
-            published: HashMap::new(),
-        };
-        // Older gopls versions publish results before replying to diagnose_files.
-        // Current servers support a direct, version-specific diagnostic request.
-        thread::Builder::new()
-            .name("gopls".into())
-            .spawn(move || {
-                while let Ok(message) = read_message(&mut reader) {
-                    if (message.get("id").is_some()
-                        || message["method"] == "textDocument/publishDiagnostics")
-                        && tx.send(message).is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .map_err(|_| tr("go.lspFailed"))?;
         let mut options = json!({"pullDiagnostics":true});
         if !runtime.tags.is_empty() {
             options["buildFlags"] = json!([format!("-tags={}", runtime.tags)]);
         }
-        let init = session.request(
-            "initialize",
-            json!({
-                "processId":std::process::id(),
-                "clientInfo":{"name":"Feather"},
-                "rootUri":root,
-                "capabilities":{
-                    "general":{"positionEncodings":["utf-16"]},
-                    "workspace":{"workspaceEdit":{"documentChanges":true}},
-                    "textDocument":{"diagnostic":{},
-                        "hover":{"contentFormat":["plaintext"]},
-                        "completion":{"completionItem":{"snippetSupport":false,"documentationFormat":["plaintext"]}},
-                        "signatureHelp":{"signatureInformation":{"parameterInformation":{"labelOffsetSupport":true}}},
-                        "codeAction":{"codeActionLiteralSupport":{
-                        "codeActionKind":{"valueSet":["source.organizeImports"]}
-                    }}}
-                },
-                "initializationOptions":options
-            }),
-        )?;
-        session.pull_diagnostics = !init["capabilities"]["diagnosticProvider"].is_null();
-        session.notify("initialized", json!({}))?;
-        Ok(session)
-    }
 
-    fn send(&mut self, payload: Value) -> Result<(), String> {
-        if self.obsolete() {
-            return Err(tr("go.stale").into());
-        }
-        let writer = self.child.stdin.as_mut().unwrap();
-        let body = payload.to_string();
-        write!(writer, "Content-Length: {}\r\n\r\n{body}", body.len())
-            .and_then(|_| writer.flush())
-            .map_err(|_| {
-                self.disconnected = true;
-                tr("go.lspFailed").to_owned()
-            })
-    }
-
-    fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
-        self.send(json!({"jsonrpc":"2.0", "method":method, "params":params}))
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        self.next += 1;
-        self.send(json!({"jsonrpc":"2.0","id":self.next,"method":method,"params":params}))?;
-        let deadline = Instant::now() + Duration::from_secs(45);
-        loop {
-            if self.obsolete() {
-                return Err(tr("go.stale").into());
-            }
-            let response = match self.replies.recv_timeout(Duration::from_millis(200)) {
-                Ok(message) => message,
-                Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
-                Err(_) => {
-                    self.disconnected = true;
-                    return Err(tr("go.lspFailed").into());
-                }
-            };
-            if response["method"] == "textDocument/publishDiagnostics" {
-                let params = &response["params"];
-                if let Some(uri) = params["uri"]
-                    .as_str()
-                    .filter(|uri| !self.pull_diagnostics && self.documents.contains_key(*uri))
-                {
-                    self.published
-                        .insert(uri.to_owned(), params["diagnostics"].clone());
-                }
-            } else if response.get("method").is_some() {
-                // No workspace edits or commands initiated by the server.
-                self.send(json!({"jsonrpc":"2.0", "id":response["id"], "result":null}))?;
-            } else if response["id"] == self.next {
-                if let Some(err) = response["error"]["message"].as_str() {
-                    return Err(sdk::clean(err));
-                }
-                return Ok(response["result"].clone());
-            }
-        }
-    }
-
-    fn update(&mut self, uri: &str, text: &str) -> Result<(), String> {
-        if self.documents.get(uri).is_some_and(|old| old == text) {
-            return Ok(());
-        }
-        self.next += 1;
-        if self.documents.contains_key(uri) {
-            self.notify(
-                "textDocument/didChange",
-                json!({
-                    "textDocument":{"uri":uri, "version":self.next},"contentChanges":[{"text":text}]
-                }),
-            )?;
-        } else {
-            self.notify(
-                "textDocument/didOpen",
-                json!({
-                    "textDocument":{"uri":uri, "version":self.next,"languageId":"go","text":text}
-                }),
-            )?;
-        }
-        self.documents.insert(uri.to_owned(), text.to_owned());
-        Ok(())
+        let connection = Connection::start(cmd, revision, started, "go", &root, options)?;
+        Ok(Self {
+            server,
+            cwd,
+            env: runtime.env.clone(),
+            tags: runtime.tags.clone(),
+            connection,
+        })
     }
 
     fn query(
@@ -558,49 +378,6 @@ impl Session {
         );
         self.update(uri, text)?;
         apply_edits(&result, &edits?)
-    }
-}
-
-// CodeMirror and LSP both use UTF-16. Keep byte offsets out of their boundary.
-struct Lines {
-    starts: Vec<usize>,
-    len: usize,
-}
-
-impl Lines {
-    fn new(text: &str) -> Self {
-        let mut starts = vec![0];
-        let mut len = 0;
-        for unit in text.encode_utf16() {
-            len += 1;
-            if unit == 10 {
-                starts.push(len);
-            }
-        }
-        Self { starts, len }
-    }
-
-    fn position(&self, pos: usize) -> Value {
-        let pos = pos.min(self.len);
-        let line = self.starts.partition_point(|&start| start <= pos) - 1;
-        json!({"line":line, "character":pos-self.starts[line]})
-    }
-
-    fn offset(&self, pos: &Value) -> usize {
-        let line = pos["line"].as_u64().unwrap_or_default() as usize;
-        let column = pos["character"].as_u64().unwrap_or_default() as usize;
-        let end = self.starts.get(line + 1).map_or(self.len, |n| n - 1);
-        self.starts
-            .get(line)
-            .copied()
-            .unwrap_or(self.len)
-            .saturating_add(column)
-            .min(end)
-    }
-
-    fn range(&self, range: &Value) -> (usize, usize) {
-        let start = self.offset(&range["start"]);
-        (start, self.offset(&range["end"]).max(start))
     }
 }
 

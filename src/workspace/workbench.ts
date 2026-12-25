@@ -1,3 +1,8 @@
+import { candidates, dependencyPath } from './demand'
+import { NativeServices } from './native'
+import { ProjectRegistry, dependencies } from './projects'
+import { projectMarker } from '../language/capabilities'
+import { LanguageServices, type Target as LanguageTarget } from '../language/services'
 import { ScriptTypes } from './scriptTypes'
 import { encode, normalized } from './text'
 import { tr } from '../i18n'
@@ -11,9 +16,11 @@ import {
   remapBookmarks,
   orderMarks,
 } from './bookmarks'
+import { pythonScope } from '../language/model'
 import { PythonSession, isPython } from './python'
 import { applyEdits } from '../language/protocol'
 import { GoSession, type Target } from './go'
+import { GradleSession } from './gradle'
 import { MavenSession, isPom } from './maven'
 import { GitSession } from './git'
 import { pluginFor } from '../language/plugins'
@@ -70,8 +77,12 @@ export type NavigationCandidates = {
 export { encode }
 export const dirty = (buffer: Buffer) => buffer.text !== buffer.saved
 const AUTO_SAVE_DELAY = 500
-const isText =
-  /(\.(jsx?|mjs|cjs|[cm]?ts|tsx|py[wi]?|java|rs|go|c|h|hpp|cpp|cc|cxx|rb|php|kt|kts|cs|scala|vue|svelte|swift|json|jsonc|xml|mysql|xsl|xsd|svg|map|css|scss|html?|ya?ml|sql|sh|toml|md|markdown|mkd|txt|lua|dart|zig|properties)|Dockerfile|Makefile|\.gitignore)$/i
+const isText = (path: string) =>
+  !!pluginFor(path) ||
+  projectMarker(fileName(path)) ||
+  /(\.(txt|scala|svelte|dart|zig|properties)|\.gitignore)$/i.test(path)
+const isScriptLibrary = (path: string) =>
+  path.startsWith('tslib:/') || path.split('/').includes('node_modules')
 export function point(path: string, from = 0): Location {
   return { path, from, to: from }
 }
@@ -119,9 +130,22 @@ export class Workbench {
     const plugin = pluginFor(path)
     return (plugin && settings.languageIndents[plugin.id]) || settings.indent
   }
+  readonly environments = new Map<string, PythonSession>()
   private startPython() {
-    this.python?.dispose()
+    for (const env of this.environments.values()) env.dispose()
+    this.environments.clear()
     this.python = this.pluginEnabled('main.py') ? new PythonSession(this) : undefined
+    if (this.python) this.environments.set('', this.python)
+  }
+  private selectPython(path: string) {
+    if (!this.python || !isPython(path)) return
+    const module = path.startsWith('py:/')
+      ? pythonScope(path)
+      : (this.registry.owner(path, 'Python')?.root ?? '')
+    if (this.python.module === module) return
+    if (!this.environments.has(module)) this.environments.set(module, new PythonSession(this, module))
+    this.python = this.environments.get(module)!
+    this.python.activate()
   }
   go?: GoSession
   private startGo() {
@@ -135,20 +159,26 @@ export class Workbench {
     return (
       path.startsWith('go:/') ||
       path.startsWith('py:/') ||
-      this.scriptTypes?.files.has(path) ||
+      this.libraries.has(path) ||
+      isScriptLibrary(path) ||
+      (!this.project.single && dependencyPath(path)) ||
       !!this.project.entries.find((e) => e.path === path)?.readOnly ||
       (path.endsWith('.go') && path.split('/').includes('vendor') && !!this.go?.detected)
     )
   }
+  gradle?: GradleSession
   maven?: MavenSession
   libraryRevision = 0
   associated?: Location
 
-  libraryContexts() {
-    if (this.project.nativeId === undefined || this.project.single || !this.pluginEnabled('Main.java'))
-      return
-    if (!this.maven?.poms.length && !this.project.entries.some((e) => e.path.endsWith('.java'))) return
-    return this.maven?.modules.map((m) => ({ name: m.name, context: m.pom })) ?? []
+  get dependencies() {
+    return dependencies(this)
+  }
+  snapshotText(path: string) {
+    return this.documents.get(path) ?? this.libraries.get(path)?.text ?? this.scriptTypes.files.get(path)
+  }
+  get libraryFiles() {
+    return new Set([...this.libraries.keys(), ...this.scriptTypes.files.keys()])
   }
   private startMaven() {
     this.maven?.dispose()
@@ -170,6 +200,9 @@ export class Workbench {
         : undefined
   }
   project: Storage
+  readonly services = new LanguageServices(this)
+  readonly native = new NativeServices(this)
+  registry!: ProjectRegistry
   client!: LanguageClient
   scriptTypes!: ScriptTypes
   tabs: Buffer[] = []
@@ -247,6 +280,8 @@ export class Workbench {
     const py = this.pluginEnabled('main.py')
     const go = this.pluginEnabled('main.go')
     this.disabledPlugins = disabled
+    this.invalidateLibraries('script')
+    this.invalidateLibraries('native')
     if (py !== this.pluginEnabled('main.py')) {
       this.startPython()
       this.invalidateLibraries('python')
@@ -255,7 +290,10 @@ export class Workbench {
       this.startGo()
       this.invalidateLibraries('go')
     }
-    if (java !== this.pluginEnabled('Main.java')) this.startMaven()
+    if (java !== this.pluginEnabled('Main.java')) {
+      this.gradle?.clear()
+      this.startMaven()
+    }
     this.dismissCandidates()
     this.symbols = []
     this.issues = []
@@ -263,18 +301,37 @@ export class Workbench {
     if (this.results !== 'issues') this.results = null
     // Rebuild the analysis session from enabled buffers only. This also evicts
     // disabled declarations from imported types, completion and global symbols.
-    this.client.dispose()
-    this.client = new LanguageClient()
-    this.scriptTypes = new ScriptTypes(this.project, this.client)
+    this.resetAnalysis()
     for (const [path, text] of this.documents) this.sendDocument(path, text)
     if (this.editor) this.editor.dispatch(setDiagnostics(this.editor.state, []))
     this.inspect(0)
     this.notify()
   }
+  private resetAnalysis() {
+    this.native.reset()
+    this.client?.dispose()
+    this.registry = new ProjectRegistry(this.project.entries, this.disabledPlugins)
+    this.client = new LanguageClient()
+    const client = this.client
+    this.scriptTypes = new ScriptTypes(
+      this.project,
+      client,
+      this.registry,
+      (path, text) => {
+        if (client !== this.client) return
+        const snapshot = this.documents.get(path) ?? text
+        if (!this.documents.has(path)) this.addDocument(path, snapshot)
+        client.update(path, snapshot)
+      },
+      (path) => this.pluginEnabled(path),
+      (path) => this.tabs.some((t) => t.path === path),
+    )
+  }
   private sendDocument(path: string, text: string) {
     if (text.length <= 500_000 && this.pluginEnabled(path)) this.client.update(path, text)
   }
   private addDocument(path: string, text: string) {
+    if (this.documents.get(path) !== text) this.scriptTypes.changed()
     this.documents.set(path, text)
     if (this.bookmarks.some((m) => m.path === path))
       this.bookmarks = remapBookmarks(this.bookmarks, path, Text.of(text.split('\n')))
@@ -288,6 +345,7 @@ export class Workbench {
     this.analysis++
     this.project = project
     this.associated = undefined
+    this.gradle = project.nativeId !== undefined && !project.single ? new GradleSession(this) : undefined
     this.startMaven()
     this.startGo()
     this.startPython()
@@ -321,9 +379,7 @@ export class Workbench {
         ? ['', 'maven-lombok', 'src', 'src/services', 'src/utils', 'tools']
         : ['', 'src'],
     )
-    this.client?.dispose()
-    this.client = new LanguageClient()
-    this.scriptTypes = new ScriptTypes(this.project, this.client)
+    this.resetAnalysis()
     const init = this.generation
     if (project.mode === 'example') {
       for (const path of firstTabs) {
@@ -338,7 +394,11 @@ export class Workbench {
     else {
       const start =
         project.entries.find(
-          (e) => !e.folder && /^(src\/)?(main|index|app)\.(tsx?|jsx?|py|go|rs|java|cpp)$/i.test(e.path),
+          (e) =>
+            !e.folder &&
+            /^(src\/)?(main|index|app|lib)\.(tsx?|jsx?|vue|py|go|rs|java|cpp|c|cc|kt|cs|swift|php|rb|lua|sh|html)$/i.test(
+              e.path,
+            ),
         ) ?? project.entries.find((e) => /^readme\.md$/i.test(e.path))
       if (start) await this.open(start.path)
     }
@@ -351,10 +411,15 @@ export class Workbench {
     this.indexing = true
     this.partial = !!this.project.truncated
     this.notify()
-    const queue = this.project.entries.filter(
-      (e) =>
-        !e.folder && isText.test(e.path) && e.size <= 350000 && !/(\.min\.|lock\.json$)/.test(e.path),
+    const candidates = this.project.entries.filter(
+      (e) => !e.folder && isText(e.path) && !/(\.min\.|lock\.json$)/.test(e.path),
     )
+    const queue = candidates.filter((e) => e.size <= 350000 && !dependencyPath(e.path))
+    if (queue.length < candidates.length) this.partial = true
+    const current = this.active && parent(this.active.path)
+    const priority = (path: string) =>
+      projectMarker(fileName(path)) ? 0 : parent(path) === current ? 1 : 2
+    if (queue.length > 800) queue.sort((a, b) => priority(a.path) - priority(b.path))
     let total = 0
     for (let i = 0; i < queue.length; i += 8) {
       if (generation !== this.generation) return
@@ -370,6 +435,7 @@ export class Workbench {
             if (generation !== this.generation || this.tabs.some((t) => t.path === path)) return
             total += text.length
             if (text.length <= 350000) this.addDocument(path, text)
+            else this.partial = true
           } catch {
             /* Skip unreadable, non-text and deleted files during indexing. */
           }
@@ -429,9 +495,10 @@ export class Workbench {
       if (!source && (this.maven?.poms.length || listing.entries.some((e) => isPom(e.path))))
         this.maven?.invalidate()
       this.generation++
-      this.client?.dispose()
-      this.client = new LanguageClient()
-      this.scriptTypes = new ScriptTypes(this.project, this.client)
+      this.invalidateLibraries('script')
+      this.invalidateLibraries('native')
+      if (!source) this.invalidateLibraries('java')
+      this.resetAnalysis()
       this.documents.clear()
       for (const b of this.tabs) if (!b.library) this.addDocument(b.path, b.text)
       void this.index()
@@ -454,6 +521,7 @@ export class Workbench {
     else await project.write(path, '')
     if (project !== this.project) return
     project.entries = [...project.entries, { path, folder, size: 0 }]
+    if (!folder) this.registry.scan(project.entries, this.disabledPlugins)
     this.maven?.saved(path)
     this.go?.saved(path)
     this.reveal(path)
@@ -573,17 +641,35 @@ export class Workbench {
         this.registerLibrary(path, text, context)
         buffer = this.libraries.get(path)
       }
+      if (!buffer && path.startsWith('external:/')) {
+        const owner = this.native.owner(path)
+        const text = await owner?.open(path)
+        if (seq !== this.navigating || owner !== this.native.owner(path)) return
+        if (text === undefined) throw Error(tr('file.missing'))
+        this.registerLibrary(path, text, this.active?.context || this.active?.path || '')
+        buffer = this.libraries.get(path)
+      }
+      if (!buffer && isScriptLibrary(path) && !this.scriptTypes.files.has(path)) {
+        const text = await this.client.ask('source', path)
+        if (seq !== this.navigating) return
+        if (text !== undefined) this.scriptTypes.files.set(path, text)
+      }
       if (!buffer && this.scriptTypes.files.has(path)) {
-        this.registerLibrary(path, this.scriptTypes.files.get(path)!, '')
+        this.registerLibrary(
+          path,
+          this.scriptTypes.files.get(path)!,
+          this.active?.context || this.active?.path || '',
+        )
         buffer = this.libraries.get(path)
       }
       if (!buffer && path.startsWith('py:/')) {
-        const text = await this.python?.source(path)
+        const text = await this.environments.get(pythonScope(path))?.source(path)
         if (seq !== this.navigating) return
         if (text === undefined) throw Error(tr('file.missing'))
         this.registerLibrary(path, text, '')
         buffer = this.libraries.get(path)
       }
+      if (!buffer && (isScriptLibrary(path) || path.includes(':/'))) throw Error(tr('file.missing'))
       if (!buffer) buffer = await this.read(path)
       if (seq !== this.navigating) return
       const groups = this.panes
@@ -599,7 +685,8 @@ export class Workbench {
       if (!same) this.leave()
       if (!this.tabs.includes(buffer)) this.tabs.push(buffer)
       if (!group.tabs.includes(buffer)) group.tabs.push(buffer)
-      if (!buffer.library) {
+      if (buffer.library) this.sendDocument(path, buffer.text)
+      else {
         this.addDocument(path, buffer.text)
         this.reveal(path)
       }
@@ -855,6 +942,8 @@ export class Workbench {
       buffer.saved = text
       if (this.project === project) {
         this.git.saved(path, raw)
+        if (/(?:\.gradle(\.kts)?|libs\.versions\.toml|gradle\.properties)$/.test(path))
+          this.gradle?.clear(true)
         this.maven?.saved(path)
         this.go?.saved(path, previous, text)
       }
@@ -931,6 +1020,7 @@ export class Workbench {
     b.text = text
     if (!dirty(b)) b.saveError = undefined
     this.scheduleAutoSave(b)
+    this.scriptTypes.changed()
     this.documents.set(b.path, text)
     this.inspect()
     if (before !== dirty(b)) this.notify()
@@ -1003,14 +1093,23 @@ export class Workbench {
     this.applyChanges(b, issue.fix.edits)
   }
   jdkChanged() {
+    this.gradle?.clear(true)
     this.invalidateLibraries()
     if (this.maven?.poms.length) this.maven.invalidate()
   }
-  invalidateLibraries(kind: 'java' | 'go' | 'python' = 'java') {
+  invalidateLibraries(kind: 'java' | 'go' | 'python' | 'script' | 'native' = 'java', module?: string) {
     if (kind === 'python') this.navigating++
     const matches = (path: string) =>
-      !path.startsWith('node_modules/') &&
-      (path.startsWith('go:/') ? 'go' : path.startsWith('py:/') ? 'python' : 'java') === kind
+      (module === undefined || pythonScope(path) === module) &&
+      (path.startsWith('external:/')
+        ? 'native'
+        : isScriptLibrary(path)
+          ? 'script'
+          : path.startsWith('go:/')
+            ? 'go'
+            : path.startsWith('py:/')
+              ? 'python'
+              : 'java') === kind
     if (kind === 'java') this.libraryRevision++
     this.associated = undefined
     this.javaError = ''
@@ -1023,6 +1122,7 @@ export class Workbench {
       if (matches(path)) {
         this.history.forget(path)
         this.libraries.delete(path)
+        if (!isScriptLibrary(path)) this.client.forget([path])
       }
     this.inspect(0)
   }
@@ -1034,6 +1134,7 @@ export class Workbench {
           if (this.tabs.includes(buffer)) continue
           this.history.forget(name)
           this.libraries.delete(name)
+          if (!isScriptLibrary(name)) this.client.forget([name])
           break
         }
       }
@@ -1048,11 +1149,14 @@ export class Workbench {
     const seq = ++this.analysis
     window.clearTimeout(this.timer)
     const b = this.active
-    if (!b || b.library || b.text.length > 500000 || !this.pluginEnabled(b.path)) {
+    if (b && this.pluginEnabled(b.path)) this.native.owner(b.path, true)
+    if (!b || b.text.length > 500000 || !this.pluginEnabled(b.path)) {
+      this.symbols = []
       this.check = 'off'
       this.issues = []
       return
     }
+    this.selectPython(b.path)
     this.check = 'checking'
     this.issues = []
     // Keep compiler and vet reports visible while the new tab awaits live diagnostics.
@@ -1061,10 +1165,19 @@ export class Workbench {
       if (seq !== this.analysis || b !== this.active) return
       this.sync()
       try {
-        if (pluginFor(b.path)?.engine === 'typescript') await this.scriptTypes.load(this.documents)
+        if (b.library) {
+          this.sendDocument(b.path, b.text)
+          const symbols = await this.services.request('documentSymbols', b.path)
+          if (seq !== this.analysis || b !== this.active) return
+          this.symbols = symbols
+          this.check = 'off'
+          this.notify()
+          return
+        }
+        if (pluginFor(b.path)?.engine === 'typescript') await this.scriptTypes.load(b.path)
         if (isPython(b.path)) await this.python?.prepare()
         if (seq !== this.analysis || b !== this.active) return
-        const result = await this.client.ask('inspect', b.path)
+        const result = await this.services.request('diagnostics', b.path)
         if (seq !== this.analysis || b !== this.active) return
         if (this.maven && isPom(b.path) && !dirty(b))
           result.issues.push(...this.maven.issues(b.path, b.text))
@@ -1156,7 +1269,7 @@ export class Workbench {
     const seq = this.lookup
     try {
       if (isPython(b.path)) await this.python?.prepare()
-      if (pluginFor(b.path)?.engine === 'typescript') await this.scriptTypes.load(this.documents)
+      if (pluginFor(b.path)?.engine === 'typescript') await this.scriptTypes.load(b.path)
       if (seq !== this.lookup || b !== this.active) return
       const hits = await this.client.ask('related', b.path, pos, scope)
       if (seq !== this.lookup || b !== this.active) return
@@ -1179,88 +1292,97 @@ export class Workbench {
       if (seq === this.lookup) this.alert(e)
     }
   }
+  async loadTargets(path: string, text: string, pos: number) {
+    if ((!this.partial && !this.indexing) || this.project.single || path.includes(':/')) return
+    const client = this.client
+    const files = candidates(path, text, pos, this.project.entries, this.documents)
+    await Promise.all(
+      files
+        .filter((p) => this.pluginEnabled(p))
+        .map((p) =>
+          this.loadInput(p, client).catch(() => {
+            /* A disappeared or non-text file cannot be a navigation target. */
+          }),
+        ),
+    )
+  }
+  private async loadInput(path: string, client: LanguageClient) {
+    const loaded = this.documents.get(path) ?? normalized(await this.project.read(path))
+    if (client !== this.client) return
+    const snapshot = this.documents.get(path) ?? loaded
+    if (!this.documents.has(path)) this.addDocument(path, snapshot)
+    client.update(path, snapshot)
+  }
+  async loadScriptLibraries(path: string) {
+    const client = this.client
+    // Project discovery covers the whole tree, including entries beyond the
+    // initial source index. Read only the requested project's entry point.
+    await this.loadInput(path, client)
+    if (client !== this.client) return
+    await this.scriptTypes.load(path)
+    if (client === this.client) this.notify()
+  }
   async navigate(pos: number, explicitReferences = false, implementation = false) {
     this.dismissCandidates()
     const b = this.active
-    if (!b || (b.library && explicitReferences && !b.path.startsWith('go:/'))) return
+    if (!b) return
     this.associated = undefined
     if (!this.pluginEnabled(b.path)) {
       this.alert(tr('plugin.off', { name: pluginFor(b.path)!.id }))
       return
     }
-    if (b.text.length > 500000) {
+    if (b.text.length > 500000 && !pluginFor(b.path)) {
       this.alert(tr('language.large'))
       return
     }
+    if (b.text.length > 500000) this.client.update(b.path, b.text)
     const request = this.lookup
     const word = this.editor?.state.wordAt(pos)
     const stale = () => this.lookup !== request || b !== this.active
     this.sync()
     try {
       let refs = explicitReferences
-      let hits: Location[] = []
-      const go =
-        b.path.endsWith('.go') && this.go?.trusted && this.go.modules.length ? this.go : undefined
-      if (go) {
-        const context = b.context ?? b.path
-        const lookup = async (operation: 'definition' | 'references' | 'implementation') => {
-          const result = await go.query({ operation, path: b.path, context, pos, text: b.text })
-          return (result.targets ?? []).map((hit) => ({ ...hit, context }))
-        }
-        hits = await lookup(implementation ? 'implementation' : refs ? 'references' : 'definition')
-        if (stale()) return
-        if (
-          !implementation &&
-          !refs &&
-          hits.some((h) => h.path === b.path && h.from <= pos && pos <= h.to)
-        ) {
-          refs = true
-          hits = await lookup('references')
-          if (stale()) return
-        }
-      } else if (!refs) {
-        if (pluginFor(b.path)?.engine === 'typescript') await this.scriptTypes.load(this.documents)
-        if (isPython(b.path)) await this.python?.prepare()
-        if (stale()) return
-        if (!b.library || b.path.startsWith('py:/'))
-          hits = await this.client.ask('definition', b.path, pos)
-        if (hits.length === 1 && this.python && hits[0].path.startsWith('py:/stdlib/'))
-          hits = [await this.python.implementation(hits[0])]
-        if (stale()) return
-        refs = hits.some((h) => h.path === b.path && h.from <= pos && pos <= h.to)
-        if (!refs && word && pluginFor(b.path)?.id === 'Java') {
-          let target: JavaSource | null | undefined
-          const context = b.context ?? b.path
-          try {
-            const report = await analyzeJava(this.project.nativeId, b.path, b.text, pos, context)
-            if (stale()) return
-            if (!report && !hits.length) return this.alert(tr('java.requiresDesktop'))
-            target = report?.target
-            if (report?.resolved) hits = []
-            if (target && report?.related)
-              this.associated = { path: target.path, from: report.related[0], to: report.related[1] }
-          } catch (error) {
-            if (stale()) return
-            if (!hits.length) return this.alert(error)
-          }
-          if (target) {
-            this.editor?.dispatch({
-              selection: { anchor: pos },
-              annotations: navigating.of(true),
-              effects: closeHoverTooltips,
-            })
-            if (!target.text || target.path === b.path) return void this.open(target.path, target)
-            return void this.openLibrary(target, context)
-          }
-        }
-      }
-      if (refs && !go) {
-        if (pluginFor(b.path)?.engine === 'typescript') await this.scriptTypes.load(this.documents)
-        if (isPython(b.path)) await this.python?.prepare()
-        if (stale()) return
-        hits = await this.client.ask('references', b.path, pos)
+      const lookup = (op: 'references' | 'definition' | 'implementation') =>
+        this.services.request(op, b.path, pos) as Promise<LanguageTarget[]>
+      let hits = await lookup(implementation ? 'implementation' : refs ? 'references' : 'definition')
+      if (stale()) return
+      if (
+        !implementation &&
+        !refs &&
+        hits.length === 1 &&
+        hits[0].path === b.path &&
+        hits[0].from <= pos &&
+        pos <= hits[0].to
+      ) {
+        refs = true
+        hits = await lookup('references')
         if (stale()) return
       }
+      if (refs)
+        hits = hits.filter(
+          (h) => !h.path.includes(':/') && !isScriptLibrary(h.path) && !dependencyPath(h.path),
+        )
+      if (hits.length > 1) {
+        const libraries = [
+          ...new Set(
+            hits
+              .map((h) => h.path)
+              .filter((p) => isScriptLibrary(p) && this.snapshotText(p) === undefined),
+          ),
+        ]
+        await Promise.all(
+          libraries.slice(0, 12).map(async (path) => {
+            const text = await this.client.ask('source', path)
+            if (text !== undefined && !stale()) this.scriptTypes.files.set(path, text)
+          }),
+        )
+        if (stale()) return
+      }
+      for (const hit of hits) {
+        if (hit.text && hit.path.includes(':/'))
+          this.registerLibrary(hit.path, hit.text, hit.context ?? b.context ?? b.path)
+      }
+      if (hits.length === 1) this.associated = hits[0].associated
       hits.sort((a, c) => {
         if (a.path === c.path) return a.from - c.from
         if (a.path === b.path) return -1
@@ -1269,12 +1391,30 @@ export class Workbench {
       })
       hits = hits.filter((h, i) => !i || h.path !== hits[i - 1].path || h.from !== hits[i - 1].from)
       if (!hits.length) {
+        const line = b.text.slice(
+          b.text.lastIndexOf('\n', pos - 1) + 1,
+          b.text.indexOf('\n', pos) < 0 ? undefined : b.text.indexOf('\n', pos),
+        )
+        const plugin = pluginFor(b.path)
+        if (
+          plugin?.id === 'Shell' &&
+          /(?:^|[;|&])\s*(?:source|\.|bash|sh|zsh)\s+[^;\n]*[$\x60*?]/.test(line)
+        )
+          return this.alert(tr('reading.dynamic'))
+        if (!refs && !implementation && plugin?.engine === 'syntax' && !plugin.profile.server)
+          return this.alert(tr('reading.missingLink'))
         this.alert(
           implementation
             ? tr('go.noImplementation')
             : refs
               ? tr('nav.noReferences')
-              : tr('nav.noDefinition'),
+              : this.scriptTypes.missing.has(b.path)
+                ? tr('reading.missing')
+                : tr(
+                    this.native.owner(b.path)?.state === 'reading.ready'
+                      ? 'reading.missingTarget'
+                      : (this.native.owner(b.path)?.state ?? 'reading.unsupported'),
+                  ),
         )
         return
       }
