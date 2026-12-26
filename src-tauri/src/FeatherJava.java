@@ -70,6 +70,8 @@ class FeatherJava {
             for (int n = input.readInt(); n > 0; n--) roots.add(read(input));
             List<String[]> archives = new ArrayList<>();
             for (int n = input.readInt(); n > 0; n--) archives.add(new String[]{read(input), read(input), read(input)});
+            Map<String,String> snapshots = new LinkedHashMap<>();
+            for (int n = input.readInt(); n > 0; n--) snapshots.put(read(input), read(input));
             ByteArrayOutputStream response = new ByteArrayOutputStream();
             try {
                 Project project = new Project(root, context, managed);
@@ -87,6 +89,7 @@ class FeatherJava {
                 DataOutputStream out = new DataOutputStream(response);
                 Result result = new Result();
                 result.assist = assist;
+                result.snapshots = snapshots;
                 if (pos < -1) libraries.browse(pos, path, out);
                 else {
                     analyze(project, libraries, root, path, text, pos, release, locale, lombok, result, out);
@@ -101,6 +104,12 @@ class FeatherJava {
                 write(out, result.hover);
                 write(out, result.signature);
                 out.writeInt(result.active);
+                out.writeInt(result.locations.size());
+                for (Location loc : result.locations) {
+                    write(out, loc.path);
+                    out.writeInt(loc.from);
+                    out.writeInt(loc.to);
+                }
                 response.writeTo(output);
             } catch (Exception | StackOverflowError | LinkageError e) {
                 output.writeInt(-1);
@@ -121,7 +130,14 @@ class FeatherJava {
         };
     }
 
+    static class Location {
+        final String path;
+        final int from, to;
+        Location(String path, int from, int to) { this.path=path; this.from=from; this.to=to; }
+    }
     static class Result {
+        Map<String,String> snapshots;
+        final List<Location> locations = new ArrayList<>();
         int related = -1, end;
         boolean resolved;
         int assist, active;
@@ -171,9 +187,19 @@ class FeatherJava {
                 }
                 options.remove("-proc:none");
             }
+            if (!result.snapshots.isEmpty()) {
+                Set<String> seen = new HashSet<>();
+                for (var input : inputs) if ("file".equals(input.toUri().getScheme()))
+                    seen.add(Path.of(root).relativize(Path.of(input.toUri())).toString().replace('\\','/'));
+                for (var entry : result.snapshots.entrySet()) {
+                    if (!seen.contains(entry.getKey())) inputs.add(source(entry.getKey(), entry.getValue()));
+                }
+            }
             JavacTask task = (JavacTask) COMPILER.getTask(Writer.nullWriter(), files, listener, options, null, inputs);
             if (lombok != null) lombok.enable(task);
-            CompilationUnitTree unit = task.parse().iterator().next();
+            List<CompilationUnitTree> units = new ArrayList<>();
+            task.parse().forEach(units::add);
+            CompilationUnitTree unit = units.get(0);
             task.analyze();
             out.writeInt(issues.size());
             for (Diagnostic<?> d : issues) {
@@ -182,6 +208,11 @@ class FeatherJava {
                 out.writeInt(start);
                 out.writeInt(end);
                 write(out, d.getMessage(locale));
+            }
+            if (result.assist >= 4 && pos >= 0) {
+                find(task, units, pos, result);
+                write(out, "");
+                return;
             }
             if (result.assist != 0 && pos >= 0) {
                 new Assistance(task, unit, pos, result, text).scan(unit, null);
@@ -197,7 +228,7 @@ class FeatherJava {
                     TreePath declaration = trees.getPath(hit);
                     if (declaration == null && (hit instanceof TypeElement || hit.getEnclosingElement() instanceof TypeElement)) {
                         if (external(task, project, libraries, hit, release, out)) return;
-                    } else if (declaration != null && (project.managed || library)) {
+                    } else if (declaration != null && (project.managed || library || hit instanceof ExecutableElement || !result.snapshots.isEmpty())) {
                         if (local(trees, declaration, hit, root, path, lombok, result, out)) return;
                     }
                 } else if (finder.checked && lombok != null) {
@@ -207,6 +238,71 @@ class FeatherJava {
                 }
             }
             write(out, "");
+        }
+    }
+
+    // Resolve both declarations and use sites in one attributed javac task.
+    // Element equality distinguishes overloads, static imports and receivers.
+    static void find(JavacTask task, List<CompilationUnitTree> units, int pos, Result result) {
+        Trees trees = Trees.instance(task);
+        CompilationUnitTree active = units.get(0);
+        AtCursor cursor = new AtCursor(trees, active, pos) {
+            void declaration(Tree tree, Name name) {
+                if (pos < trees.getSourcePositions().getStartPosition(active, tree) ||
+                    pos > trees.getSourcePositions().getEndPosition(active, tree)) return;
+                int start = nameOffset(active, trees.getSourcePositions(), tree, name.toString());
+                if (start >= 0 && start <= pos && pos <= start + name.length()) hit = trees.getElement(getCurrentPath());
+            }
+            @Override public Void visitClass(ClassTree node, Void p) {
+                declaration(node, node.getSimpleName()); return super.visitClass(node,p);
+            }
+            @Override public Void visitVariable(VariableTree node, Void p) {
+                declaration(node, node.getName()); return super.visitVariable(node,p);
+            }
+            @Override public Void visitMethod(MethodTree node, Void p) {
+                declaration(node, node.getName()); return super.visitMethod(node,p);
+            }
+        };
+        cursor.scan(active,null);
+        Element symbol = cursor.hit;
+        if (symbol == null || symbol.asType().getKind() == TypeKind.ERROR) return;
+        result.resolved = true;
+        for (CompilationUnitTree unit : units) {
+            URI uri = unit.getSourceFile().toUri();
+            if (!"mem".equals(uri.getScheme())) continue;
+            String path = uri.getPath().substring(1);
+            if (path.contains(":/")) continue;
+            new AtCursor(trees,unit,-1) {
+                @Override public Void visitImport(ImportTree node, Void p) {return null;}
+                @Override void check(Tree node, Name name) {
+                    if (result.assist != 4 || !symbol.getSimpleName().equals(name)) return;
+                    Element candidate = trees.getElement(getCurrentPath());
+                    if (!symbol.equals(candidate)) return;
+                    int end = (int)trees.getSourcePositions().getEndPosition(unit,node);
+                    if (end >= name.length() && result.locations.size() < 10000)
+                        result.locations.add(new Location(path, end-name.length(), end));
+                }
+                void implementation(Tree node, Name name) {
+                    if (result.assist != 5 || result.locations.size() >= 10000) return;
+                    Element candidate = trees.getElement(getCurrentPath());
+                    if (candidate == null || symbol.equals(candidate) || candidate.getModifiers().contains(Modifier.ABSTRACT)) return;
+                    boolean matches = symbol instanceof TypeElement && candidate instanceof TypeElement &&
+                        task.getTypes().isSubtype(task.getTypes().erasure(candidate.asType()),task.getTypes().erasure(symbol.asType()));
+                    if (symbol instanceof ExecutableElement && candidate instanceof ExecutableElement &&
+                        candidate.getEnclosingElement() instanceof TypeElement && symbol.getSimpleName().equals(name))
+                        matches = task.getElements().overrides((ExecutableElement)candidate,(ExecutableElement)symbol,
+                                                             (TypeElement)candidate.getEnclosingElement());
+                    if (!matches) return;
+                    int from = nameOffset(unit,trees.getSourcePositions(),node,name.toString());
+                    if (from >= 0) result.locations.add(new Location(path,from,from+name.length()));
+                }
+                @Override public Void visitClass(ClassTree node, Void p) {
+                    implementation(node,node.getSimpleName()); return super.visitClass(node,p);
+                }
+                @Override public Void visitMethod(MethodTree node, Void p) {
+                    implementation(node,node.getName()); return super.visitMethod(node,p);
+                }
+            }.scan(unit,null);
         }
     }
 
@@ -387,7 +483,7 @@ class FeatherJava {
                          FeatherLombok lombok, Result result, DataOutputStream out) throws Exception {
         CompilationUnitTree unit = declaration.getCompilationUnit();
         URI uri = unit.getSourceFile().toUri();
-        String target = path;
+        String target = "mem".equals(uri.getScheme()) ? uri.getPath().substring(1) : path;
         if ("file".equals(uri.getScheme())) {
             Path file = Path.of(uri).toRealPath();
             if (root.isEmpty() || !file.startsWith(Path.of(root))) return false;

@@ -6,6 +6,11 @@ export function sourceLabel(path: string) {
     const [, kind, , ...tail] = path.split('/')
     return [kind === 'sdk' ? 'Go SDK' : 'Go Modules', ...tail].join('/')
   }
+  if (path.startsWith('external:/'))
+    return path
+      .split('/')
+      .filter((_, i) => i !== 0 && i !== 2)
+      .join('/')
   if (path.startsWith('py:/')) return 'Python/' + path.slice(4)
   return path
 }
@@ -24,6 +29,7 @@ for (const [family, suffixes] of Object.entries({
   for (const suffix of suffixes.split(' ')) families[suffix] = family
 export const family = (path: string) => families[ext(path)] ?? ext(path)
 
+export const isScript = (path: string) => ['js', 'vue'].includes(family(path))
 export type Location = { path: string; from: number; to: number }
 export type SymbolInfo = Location & {
   name: string
@@ -47,7 +53,12 @@ export type Suggestion = {
   insert?: string
   extra?: Edit[]
 }
+export const pythonPath = (path: string) => path.replace(/^py:\/env\/[^/]+\//, 'py:/')
+export const pythonScope = (path: string) =>
+  path.startsWith('py:/env/') ? decodeURIComponent(path.split('/')[2]) : ''
 export type PythonEnvironment = {
+  module?: string
+  exclude?: string[]
   version?: string
   files: Record<string, string>
   modules: string[]
@@ -72,11 +83,13 @@ export type RequestMap = {
   resolve: SymbolInfo | undefined
   definition: Location[]
   references: Location[]
+  implementation: Location[]
   complete: Suggestion[]
   signature: Signature | undefined
   highlight: Location[]
   rename: { path: string; before: string; edits: Edit[] }[]
   source: string | undefined
+  dependencies: import('./scriptGraph').ScriptPlan
   format: string
   organize: string
   inspect: { check?: CheckState; symbols: SymbolInfo[]; issues: (Issue | LocalProblem)[] }

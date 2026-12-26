@@ -61,7 +61,9 @@ final class FeatherLibraries {
     void browse(int operation, String path, DataOutputStream out) throws Exception {
         out.writeInt(0);
         var entries = new ArrayList<Entry>();
-        if (operation == -2) {
+        if (operation == -5) {
+            kotlinSources(path, entries);
+        } else if (operation == -2) {
             entries.add(new Entry("jdk:/", "JDK " + System.getProperty("java.version"), true,
                     Files.exists(HOME.resolve("lib/src.zip")) || Files.exists(HOME.resolve("src.zip"))));
             archives.forEach((id, jar) -> entries.add(new Entry(id,
@@ -81,7 +83,18 @@ final class FeatherLibraries {
             for (var e : archives.entrySet()) {
                 if (!path.startsWith(e.getKey())) continue;
                 String name = path.substring(e.getKey().length());
-                if (operation == -4 && name.endsWith(".class")) {
+                Path source = project.sourceJars.get(e.getValue());
+                if (operation == -4 && source != null && name.endsWith(".kt") && !name.contains("..")) {
+                    String text = FeatherJava.fromZip(source, name);
+                    if (text != null) {
+                        FeatherJava.write(out, path);
+                        FeatherJava.write(out, new Source(path, text).text);
+                        out.writeInt(0);
+                        out.writeInt(0);
+                        out.writeInt(0);
+                        return;
+                    }
+                } else if (operation == -4 && name.endsWith(".class")) {
                     if (show(jar(e.getValue(), name.substring(0, name.length()-6)), name, out)) return;
                 } else if (operation == -3) {
                     // Some JARs omit the directory entries.
@@ -96,6 +109,18 @@ final class FeatherLibraries {
                                 if (seen.add(leaf)) child(entries, path, leaf, slash >= 0);
                             });
                     }
+                    if (source != null) {
+                        try (JarFile jar = open(source)) {
+                            jar.stream().map(JarEntry::getName)
+                                .filter(key -> key.startsWith(name) && key.endsWith(".kt") && !key.contains(".."))
+                                .limit(10000).forEach(key -> {
+                                    String rest = key.substring(name.length());
+                                    int slash = rest.indexOf('/');
+                                    String leaf = slash < 0 ? rest : rest.substring(0, slash);
+                                    if (seen.add(leaf)) entries.add(new Entry(path + leaf + (slash >= 0 ? "/" : ""), leaf, slash >= 0, true));
+                                });
+                        } catch (IOException ignored) { /* Keep the binary tree accessible. */ }
+                    }
                 }
                 break;
             }
@@ -104,6 +129,49 @@ final class FeatherLibraries {
         entries.sort(Comparator.comparing((Entry e) -> !e.folder).thenComparing(e -> e.label));
         out.writeInt(entries.size());
         for (Entry entry : entries) entry.send(out);
+    }
+
+    // Candidate retrieval only. The worker binds the parsed declarations to
+    // the originating package/import and keeps overloads as separate choices.
+    private void kotlinSources(String query, List<Entry> entries) throws IOException {
+        if (query.length() > 300 || !query.matches("[\\w]+(?:\\.[\\w]+)*")) return;
+        String type = query.replace('.', '/') + ".class";
+        if (query.startsWith("java.") || query.startsWith("javax.")) {
+            try (var modules = Files.list(MODULES)) {
+                for (Path m : (Iterable<Path>) modules::iterator) if (Files.isRegularFile(m.resolve(type)))
+                    entries.add(new Entry("jdk:/" + m.getFileName() + "/" + type, query, false, true));
+            }
+            return;
+        }
+        String name = query.substring(query.lastIndexOf('.')+1);
+        var declaration = java.util.regex.Pattern.compile(
+                "\\b(?:fun|class|interface|object|typealias)\\s+(?:<[^>\\n]*>\\s*)?" + name + "\\b");
+        int files = 0;
+        long bytes = 0;
+        for (var e : archives.entrySet()) {
+            Path sources = project.sourceJars.get(e.getValue());
+            if (query.indexOf('.') < 0 && !e.getValue().getFileName().toString().startsWith("kotlin-stdlib")) continue;
+            if (query.indexOf('.') >= 0) try (JarFile jar = open(e.getValue())) {
+                if (jar.getEntry(type) != null && (sources == null || FeatherJava.fromZip(sources, query.replace('.', '/')+".java") != null))
+                    entries.add(new Entry(e.getKey()+type,query,false,sources!=null));
+            } catch (IOException ignored) {}
+            if (sources == null) continue;
+            try (JarFile jar = open(sources)) {
+                var it = jar.entries();
+                while (it.hasMoreElements()) {
+                    var file = it.nextElement();
+                    String key = file.getName();
+                    if (!key.endsWith(".kt") || key.contains("..") || file.getSize()<0 || file.getSize()>512*1024) continue;
+                    bytes += file.getSize();
+                    if (bytes > 12*1024*1024 || ++files>3000 || entries.size()>=12) return;
+                    try (var in = jar.getInputStream(file)) {
+                        String body = new String(in.readNBytes((int)file.getSize()), StandardCharsets.UTF_8);
+                        if (body.contains(name) && declaration.matcher(body).find())
+                            entries.add(new Entry(e.getKey()+key,key,false,true));
+                    }
+                }
+            } catch (IOException ignored) { /* Optional source attachment. */ }
+        }
     }
 
     private boolean show(Source s, String entry, DataOutputStream out) throws Exception {

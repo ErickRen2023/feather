@@ -1,8 +1,11 @@
+import { LinkIndex } from './links'
+import { languages, markup, typeOf } from './links/document'
 import type { SyntaxNode } from '@lezer/common'
 import { javaIssue } from './javaIssues'
 import {
   family,
   fileName,
+  parent,
   type LocalProblem,
   type Location,
   type Suggestion,
@@ -151,7 +154,7 @@ function fieldType(lang: string, node: SyntaxNode, text: string) {
 }
 
 export function indexText(path: string, text: string): Indexed {
-  const lang = family(path)
+  const lang = family(path) === 'vue' ? 'js' : family(path)
   const parser = parserFor(path)
   const symbols: SymbolInfo[] = [],
     tokens: Token[] = []
@@ -403,12 +406,20 @@ function rustLiteral(node: SyntaxNode, text: string): LocalProblem | undefined {
 export class ProjectIndex {
   files = new Map<string, Indexed>()
   contents = new Map<string, string>()
+  links = new LinkIndex(this.contents)
   update(path: string, text: string) {
+    this.links.clear(path)
     this.contents.set(path, text)
     this.files.delete(path)
   }
   get(path: string) {
-    if (!this.files.has(path)) this.files.set(path, indexText(path, this.contents.get(path) ?? ''))
+    if (!this.files.has(path)) {
+      const file = indexText(path, this.contents.get(path) ?? '')
+      const lang = typeOf(path)
+      if (languages.has(lang) || (markup.has(lang) && lang !== 'md'))
+        file.symbols = this.links.get(path).symbols
+      this.files.set(path, file)
+    }
     return this.files.get(path)!
   }
   *related(path: string) {
@@ -430,17 +441,90 @@ export class ProjectIndex {
     return receiverType(before, family(path), receiver)
   }
   definitions(path: string, pos: number): SymbolInfo[] {
+    const text = this.contents.get(path) ?? ''
+    const lang = family(path)
+    if (lang !== 'java') {
+      const linked = this.links.definitions(path, pos)
+      if (linked) return linked
+    }
+    const includes = lang === 'cpp' ? [...text.matchAll(/^\s*#\s*include\s*[<"]([^>"]+)[>"]/gm)] : []
+    for (const include of includes) {
+      const name = include[1]
+      const start = include.index! + include[0].indexOf(name)
+      if (pos < start || pos > start + name.length) continue
+      const same = path.slice(0, path.lastIndexOf('/') + 1) + name
+      const paths = this.contents.has(same)
+        ? [same]
+        : [...this.contents.keys()].filter((p) => p === name || p.endsWith('/' + name))
+      return paths.map((path) => ({ path, name, kind: 'file', from: 0, to: 0 }))
+    }
     const token = this.token(path, pos)
     if (!token) return []
-    const text = this.contents.get(path) ?? ''
     const receiver = text
       .slice(Math.max(0, token.from - 100), token.from)
       .match(/(\w+)(?:\(\)|\{\})?(?:\.|::|->)$/)?.[1]
+    // Standard library paths cannot refer to unqualified project functions.
+    const qualified = text.slice(Math.max(0, token.from - 256), token.from)
+    if (family(path) === 'rs' && /\b(?:std|alloc|core)::(?:\w+::)*$/.test(qualified)) return []
+    if (family(path) === 'cpp' && /\bstd::(?:\w+::)*$/.test(qualified)) return []
+    let name = token.name,
+      mod: string | undefined
+    if (lang === 'rs') {
+      const imports = [...text.matchAll(/\buse\s+((?:\w+::)+)(\w+)(?:\s+as\s+(\w+))?\s*;/g)]
+      const binding = imports.find((m) => (m[3] || m[2]) === name)
+      if (binding) {
+        if (/^(?:std|core|alloc)::/.test(binding[1])) return []
+        name = binding[2]
+        mod = binding[1].split('::').at(-2)
+      } else if (
+        qualified.endsWith('::') &&
+        receiver &&
+        /^[a-z]/.test(receiver) &&
+        !['self', 'super', 'crate'].includes(receiver)
+      )
+        mod = receiver
+    }
+    let goDirectory: string | undefined
+    if (lang === 'go') {
+      goDirectory = parent(path)
+      if (receiver) {
+        const imported = [
+          ...text.matchAll(/(?:\bimport\s+|^\s*)(?:(\w+)\s+)?["\x60]([^"\x60]+)["\x60]/gm),
+        ].find((m) => (m[1] || fileName(m[2])) === receiver)
+        if (imported) {
+          const id = imported[2]
+          const possibilities = [...this.contents]
+            .flatMap(([file, doc]) => {
+              if (fileName(file) !== 'go.mod') return []
+              const prefix = /^\s*module\s+["]?([^\s"]+)/m.exec(doc)?.[1]
+              if (!prefix || (id !== prefix && !id.startsWith(prefix + '/'))) return []
+              return [
+                { prefix, dir: [parent(file), id.slice(prefix.length + 1)].filter(Boolean).join('/') },
+              ]
+            })
+            .sort((a, b) => b.prefix.length - a.prefix.length)
+          const vendor = [...this.contents.keys()]
+            .filter((p) => family(p) === 'go' && ('/' + parent(p)).endsWith('/vendor/' + id))
+            .map(parent)
+          goDirectory = vendor[0] ?? possibilities[0]?.dir
+          if (goDirectory === undefined) return []
+        }
+      }
+    }
     const className = receiver && this.owner(path, token.from, receiver)
     const result: { symbol: SymbolInfo; score: number }[] = []
     for (const file of this.related(path))
       for (const s of file.symbols) {
-        if (s.name !== token.name) continue
+        if (s.name !== name) continue
+        if (goDirectory !== undefined && parent(s.path) !== goDirectory) continue
+        if (
+          mod &&
+          !['self', 'super', 'crate'].includes(mod) &&
+          s.owner !== mod &&
+          fileName(s.path) !== mod + '.rs' &&
+          !('/' + s.path).endsWith('/' + mod + '/mod.rs')
+        )
+          continue
         const local = s.path === path,
           inScope = local && s.scope && s.scope[0] <= pos && pos <= s.scope[1]
         if (s.scope && !inScope && !(s.owner && ['function', 'property'].includes(s.kind))) continue
@@ -449,9 +533,14 @@ export class ProjectIndex {
         if (local && s.from === token.from) score += 100
         if (className && s.owner === className) score += 50
         if (!local && text.includes(fileName(s.path).split('.')[0])) score += 5
+        if (includes.some((m) => s.path === m[1] || s.path.endsWith('/' + m[1]))) score += 15
         if (receiver && s.owner) score += 4
         result.push({ symbol: s, score })
       }
+    if (lang === 'java') {
+      const foreign = this.links.definitions(path, pos) ?? []
+      if (!result.length || foreign.some((h) => typeOf(h.path) === 'kt')) return foreign
+    }
     const best = result.sort((a, b) => b.score - a.score)[0]?.score
     return result.filter((r) => r.score === best).map((r) => r.symbol)
   }
@@ -481,10 +570,14 @@ export class ProjectIndex {
       .match(/(?:^|[^.\w$])([A-Za-z_$][\w$]*)\s+$/)?.[1]
   }
   references(path: string, pos: number, localOnly = false): Location[] {
+    const lang = typeOf(path)
+    if (languages.has(lang) || markup.has(lang)) return this.links.references(path, pos, localOnly)
     const token = this.token(path, pos)
     if (!token) return []
     const results: Location[] = []
     const defs = this.definitions(path, pos)
+    if (!defs.length && !token.getterReceiver) return []
+    if (defs.length > 1) return []
     // A generated getter has no method declaration. Only discard a match
     // when both receiver classes have their own getter and unique names.
     const owners = new Set<string>()
@@ -513,13 +606,21 @@ export class ProjectIndex {
             const other = this.getterOwner(file, t)
             if (other && owners.has(other) && other !== receiver) continue
           }
-          if (defs.length === 1 && defs[0].owner && ['cpp', 'rs', 'java', 'py'].includes(family(file))) {
+          if (defs.length === 1) {
             const matches = this.definitions(file, t.from)
-            if (matches.length !== 1 || matches[0].owner !== defs[0].owner) continue
+            if (
+              matches.length !== 1 ||
+              matches[0].path !== defs[0].path ||
+              matches[0].from !== defs[0].from
+            )
+              continue
           }
           results.push({ path: file, from: t.from, to: t.to })
           if (results.length === 500) return results
         }
+    }
+    if (lang === 'java' && !localOnly && [...this.contents.keys()].some((p) => typeOf(p) === 'kt')) {
+      results.push(...this.links.references(path, pos).filter((h) => typeOf(h.path) === 'kt'))
     }
     return results
   }

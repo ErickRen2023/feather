@@ -1,5 +1,6 @@
 // Workspace-scoped Maven integration. Never accept a classpath, wrapper command,
 // project directory or a trust decision from a project file.
+mod gradle;
 mod runtime;
 
 use crate::job::{Job, Redactor};
@@ -29,6 +30,8 @@ pub struct Config {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Request {
     Probe,
+    Gradle { options: gradle::Options },
+    ClearGradle,
     Detect,
     Trust,
     Revoke,
@@ -41,7 +44,7 @@ pub enum Request {
     Configure { config: Config },
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Dependency {
     pub id: String,
     pub version: String,
@@ -52,7 +55,7 @@ pub struct Dependency {
     pub classifier: String,
     depth: usize,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Module {
     pub pom: String,
     pub sources: Vec<PathBuf>,
@@ -63,7 +66,7 @@ pub struct Module {
     #[serde(flatten)]
     metadata: serde_json::Map<String, Value>,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Build {
     #[serde(default)]
     root: String,
@@ -74,7 +77,7 @@ pub struct Build {
     #[serde(flatten)]
     metadata: serde_json::Map<String, Value>,
 }
-#[derive(Default, Serialize)]
+#[derive(Default, Serialize, Clone)]
 pub struct Model {
     pub projects: Vec<Build>,
 }
@@ -84,7 +87,13 @@ impl Model {
     }
     pub fn owner(&self, file: &str) -> Option<&Module> {
         self.modules()
-            .filter(|m| file.starts_with(m.pom.strip_suffix("pom.xml").unwrap_or(&m.pom)))
+            .filter(|m| {
+                file.starts_with(
+                    m.pom
+                        .rsplit_once('/')
+                        .map_or("", |(dir, _)| &m.pom[..dir.len() + 1]),
+                )
+            })
             .max_by_key(|m| m.pom.len())
     }
 }
@@ -93,6 +102,7 @@ impl Model {
 struct State {
     id: u64,
     model: Arc<Model>,
+    gradle: Arc<Model>,
     job: Option<Arc<Job>>,
 }
 #[derive(Default)]
@@ -325,6 +335,11 @@ impl Service {
         let trusted = trust_file(dir, base);
         let model = self.model(root.id);
         match request {
+            Request::Gradle { options } => return self.import_gradle(root, dir, options, confirm),
+            Request::ClearGradle => {
+                self.current(root.id)?.gradle = Arc::default();
+                return Ok(Value::Null);
+            }
             Request::Probe => {
                 let poms = root.poms()?;
                 let wrappers: Vec<_> = poms

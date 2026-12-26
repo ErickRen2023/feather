@@ -395,3 +395,39 @@ test('target platform, architecture, CGO and build tags select both the package 
     await f.close()
   }
 })
+
+test('gopls restarts after an unexpected exit and attributes the next unsaved snapshot', async () => {
+  test.skip(process.platform === 'win32')
+  const main = 'package app\nfunc Run(){ Read() }\n',
+    lib = 'package app\nfunc Read() {}\n'
+  const f = project({ 'main.go': main, 'lib.go': lib })
+  try {
+    const folder = join(f.home, 'settings/tools/go/bin')
+    mkdirSync(folder, { recursive: true })
+    const real = execFileSync('/usr/bin/which', ['gopls'], { encoding: 'utf8' }).trim()
+    const pid = join(f.home, 'server.pid')
+    writeFileSync(
+      join(folder, 'gopls'),
+      '#!/bin/sh\nif [ "$1" = "serve" ]; then echo $$ > "' + pid + '"; fi\nexec "' + real + '" "$@"\n',
+      { mode: 0o755 },
+    )
+    await f.sync()
+    const navigate = async (word: string) => {
+      const source = lib.replace('Read', word)
+      const hits = await f.navigate('definition', 'main.go', main.replace('Read', word), word, {
+        buffers: { 'lib.go': source },
+      })
+      const from = source.indexOf(word)
+      expect(hits).toMatchObject([{ path: 'lib.go', from, to: from + word.length }])
+      expect(source.slice(hits[0].from, hits[0].to)).toBe(word)
+    }
+    await navigate('Read')
+    const started = Number(readFileSync(pid, 'utf8'))
+    expect(started).toBeGreaterThan(1)
+    process.kill(started, 'SIGKILL')
+    await expect(async () => navigate('ReadAgain')).toPass({ timeout: 15000 })
+    expect(Number(readFileSync(pid, 'utf8'))).not.toBe(started)
+  } finally {
+    await f.close()
+  }
+})

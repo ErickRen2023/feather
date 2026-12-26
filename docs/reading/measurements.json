@@ -1,0 +1,270 @@
+{
+  "base": "547eb642bd127481c64a22544317e801ab5259d6",
+  "comparison": "enhance#5",
+  "distBytes": {
+    "A": 52338094,
+    "B": 55132960
+  },
+  "runs": {
+    "A1": [
+      {
+        "files": 700,
+        "startMs": 142.4932,
+        "indexMs": 245.4567,
+        "readyMs": 526.9506,
+        "heapMiB": 13.2334,
+        "rendererMiB": 305.6406,
+        "jumpMs": 28.1826
+      },
+      {
+        "files": 700,
+        "startMs": 96.9897,
+        "indexMs": 200.7995,
+        "readyMs": 379.5135,
+        "heapMiB": 13.123,
+        "rendererMiB": 304.2656,
+        "jumpMs": 78.2221
+      },
+      {
+        "files": 700,
+        "startMs": 95.8051,
+        "indexMs": 196.3106,
+        "readyMs": 477.1475,
+        "heapMiB": 12.7055,
+        "rendererMiB": 306.5625,
+        "jumpMs": 75.9787
+      },
+      {
+        "files": 700,
+        "startMs": 95.8107,
+        "indexMs": 196.5916,
+        "readyMs": 478.0778,
+        "heapMiB": 13.1014,
+        "rendererMiB": 305.0625,
+        "jumpMs": 77.6471
+      },
+      {
+        "files": 700,
+        "startMs": 95.5087,
+        "indexMs": 195.9475,
+        "readyMs": 477.1238,
+        "heapMiB": 13.1178,
+        "rendererMiB": 305.2188,
+        "jumpMs": 75.4768
+      },
+      {
+        "files": 700,
+        "startMs": 95.738,
+        "indexMs": 181.0085,
+        "readyMs": 461.0023,
+        "heapMiB": 13.072,
+        "rendererMiB": 305.4062,
+        "jumpMs": 77.7475
+      },
+      {
+        "files": 700,
+        "startMs": 96.798,
+        "indexMs": 195.7432,
+        "readyMs": 477.1842,
+        "heapMiB": 13.102,
+        "rendererMiB": 305.0312,
+        "jumpMs": 76.7402
+      }
+    ],
+    "B1": [
+      {
+        "files": 700,
+        "startMs": 122.7458,
+        "indexMs": 217.868,
+        "readyMs": 494.7377,
+        "heapMiB": 13.9708,
+        "rendererMiB": 306.1406,
+        "jumpMs": 76.5471
+      },
+      {
+        "files": 700,
+        "startMs": 90.7654,
+        "indexMs": 193.8559,
+        "readyMs": 474.9421,
+        "heapMiB": 13.884,
+        "rendererMiB": 304.4375,
+        "jumpMs": 30.2027
+      },
+      {
+        "files": 700,
+        "startMs": 90.0093,
+        "indexMs": 191.1875,
+        "readyMs": 470.5935,
+        "heapMiB": 13.8608,
+        "rendererMiB": 305.9219,
+        "jumpMs": 75.2356
+      },
+      {
+        "files": 700,
+        "startMs": 90.0464,
+        "indexMs": 195.4899,
+        "readyMs": 476.5492,
+        "heapMiB": 13.8377,
+        "rendererMiB": 304.6562,
+        "jumpMs": 29.8286
+      },
+      {
+        "files": 700,
+        "startMs": 89.3131,
+        "indexMs": 192.0969,
+        "readyMs": 474.5663,
+        "heapMiB": 13.8256,
+        "rendererMiB": 305.7344,
+        "jumpMs": 76.4533
+      },
+      {
+        "files": 700,
+        "startMs": 88.7777,
+        "indexMs": 196.3287,
+        "readyMs": 476.2613,
+        "heapMiB": 13.8466,
+        "rendererMiB": 305.3125,
+        "jumpMs": 76.1685
+      },
+      {
+        "files": 700,
+        "startMs": 98.5226,
+        "indexMs": 195.3796,
+        "readyMs": 477.2591,
+        "heapMiB": 13.9307,
+        "rendererMiB": 305.875,
+        "jumpMs": 77.3702
+      }
+    ],
+    "B2": [
+      {
+        "files": 700,
+        "startMs": 136.6172,
+        "indexMs": 231.2209,
+        "readyMs": 413.3808,
+        "heapMiB": 13.9076,
+        "rendererMiB": 310.25,
+        "jumpMs": 76.1413
+      },
+      {
+        "files": 700,
+        "startMs": 92.3439,
+        "indexMs": 194.8645,
+        "readyMs": 475.7514,
+        "heapMiB": 13.8574,
+        "rendererMiB": 306.1094,
+        "jumpMs": 28.3274
+      },
+      {
+        "files": 700,
+        "startMs": 89.2672,
+        "indexMs": 193.4114,
+        "readyMs": 473.2815,
+        "heapMiB": 13.871,
+        "rendererMiB": 305.6094,
+        "jumpMs": 77.3856
+      },
+      {
+        "files": 700,
+        "startMs": 88.2249,
+        "indexMs": 194.0529,
+        "readyMs": 473.7976,
+        "heapMiB": 13.8654,
+        "rendererMiB": 305.0469,
+        "jumpMs": 30.1487
+      },
+      {
+        "files": 700,
+        "startMs": 88.6275,
+        "indexMs": 193.3038,
+        "readyMs": 474.0737,
+        "heapMiB": 13.8708,
+        "rendererMiB": 305.6562,
+        "jumpMs": 76.8232
+      },
+      {
+        "files": 700,
+        "startMs": 89.9072,
+        "indexMs": 194.287,
+        "readyMs": 474.9426,
+        "heapMiB": 13.855,
+        "rendererMiB": 305.5312,
+        "jumpMs": 77.5368
+      },
+      {
+        "files": 700,
+        "startMs": 97.8374,
+        "indexMs": 196.3713,
+        "readyMs": 479.462,
+        "heapMiB": 13.862,
+        "rendererMiB": 305.7812,
+        "jumpMs": 76.0322
+      }
+    ],
+    "A2": [
+      {
+        "files": 700,
+        "startMs": 133.7463,
+        "indexMs": 212.6623,
+        "readyMs": 492.9451,
+        "heapMiB": 12.709,
+        "rendererMiB": 306.2656,
+        "jumpMs": 28.073
+      },
+      {
+        "files": 700,
+        "startMs": 88.7971,
+        "indexMs": 192.1106,
+        "readyMs": 471.6277,
+        "heapMiB": 12.673,
+        "rendererMiB": 304.9375,
+        "jumpMs": 75.5564
+      },
+      {
+        "files": 700,
+        "startMs": 95.2252,
+        "indexMs": 196.4633,
+        "readyMs": 477.8382,
+        "heapMiB": 13.0894,
+        "rendererMiB": 305.0781,
+        "jumpMs": 77.3542
+      },
+      {
+        "files": 700,
+        "startMs": 96.2006,
+        "indexMs": 195.6867,
+        "readyMs": 476.2423,
+        "heapMiB": 13.0915,
+        "rendererMiB": 305.375,
+        "jumpMs": 76.7198
+      },
+      {
+        "files": 700,
+        "startMs": 96.9246,
+        "indexMs": 194.5646,
+        "readyMs": 376.498,
+        "heapMiB": 13.0161,
+        "rendererMiB": 305.125,
+        "jumpMs": 77.5047
+      },
+      {
+        "files": 700,
+        "startMs": 96.1373,
+        "indexMs": 195.5979,
+        "readyMs": 476.705,
+        "heapMiB": 13.103,
+        "rendererMiB": 305.2188,
+        "jumpMs": 28.5813
+      },
+      {
+        "files": 700,
+        "startMs": 94.9568,
+        "indexMs": 192.7683,
+        "readyMs": 474.4104,
+        "heapMiB": 13.1362,
+        "rendererMiB": 305.4062,
+        "jumpMs": 76.5067
+      }
+    ]
+  }
+}

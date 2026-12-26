@@ -112,7 +112,7 @@ export function ResultRow({
   hit: Location & { digit?: BookmarkDigit; line?: number; column?: number; preview?: string }
   remove?: () => void
 }) {
-  const { line, number, column } = lineInfo(wb.documents.get(hit.path) ?? '', hit.from)
+  const { line, number, column } = lineInfo(wb.snapshotText(hit.path) ?? '', hit.from)
   return (
     <div className="result-line">
       <button

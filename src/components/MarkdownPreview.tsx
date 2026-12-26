@@ -2,6 +2,8 @@ import { tr } from '../i18n'
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import MarkdownIt from 'markdown-it'
 import { syncScroll } from '../editor/markdownScroll'
+import { normalize } from '../language/links/document'
+import { parent } from '../language/model'
 import type { Pane } from '../workspace/layout'
 import { MAX_SIZE } from '../workspace/storage'
 import type { Workbench } from '../workspace/workbench'
@@ -26,10 +28,10 @@ function isRelative(href: string) {
 }
 function localFile(path: string, href: string) {
   if (!isRelative(href)) return
-  const url = new URL(href, 'https://project.local/' + path.split('/').map(encodeURIComponent).join('/'))
-  if (url.origin !== 'https://project.local') return
+  // URL resolution silently clamps excess ".." segments to the project root.
+  const [target] = href.split(/[?#]/, 1)
   try {
-    return decodeURIComponent(url.pathname.slice(1))
+    return target ? normalize(parent(path), decodeURIComponent(target)) : path
   } catch {
     return undefined
   }

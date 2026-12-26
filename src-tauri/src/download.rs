@@ -150,11 +150,14 @@ pub fn jdk(dir: &Path, version: u16) -> Result<PathBuf, String> {
     )
 }
 
-pub fn cfr(dir: &Path) -> Result<PathBuf, String> {
+pub fn cfr(dir: &Path, confirm: impl FnOnce() -> bool) -> Result<PathBuf, String> {
     const SHA: &str = "f686e8f3ded377d7bc87d216a90e9e9512df4156e75b06c655a16648ae8765b2";
     let jar = dir.join("cfr-0.152.jar");
     if fs::read(&jar).is_ok_and(|bytes| hash(&bytes) == SHA) {
         return Ok(jar);
+    }
+    if !confirm() {
+        return Err(tr("maven.cancelled").into());
     }
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;

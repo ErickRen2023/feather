@@ -51,6 +51,10 @@ export class LanguageClient {
     this.versions.set(path, text)
     if (this.ready) this.worker.postMessage({ path, text })
   }
+  forget(paths: string[]) {
+    for (const path of paths) this.versions.delete(path)
+    if (this.ready && paths.length) this.worker.postMessage({ forget: paths })
+  }
   ask<T extends Action>(action: T, path: string, pos = 0, query?: string) {
     return new Promise<RequestMap[T]>((resolve, reject) => {
       if (this.failure) {

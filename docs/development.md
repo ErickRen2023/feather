@@ -4,6 +4,10 @@
 
 桌面端采用 Tauri 2、Rust 和系统 WebView。界面使用 React、TypeScript 和 CodeMirror 6，项目索引在本机 Web Worker 中运行。字体、语法和 TypeScript 标准库随应用提供，Java 编译器由本机 JDK 提供。
 
+## 扩展语言支持
+
+[工程阅读开发与复测](reading/development.md)说明如何注册语言、复用桌面协议、隔离外部文件、添加真实样例及按需启用集成测试。对照[改造前矩阵](reading/baseline.md)、[当前矩阵](reading/matrix.md)及[性能记录](reading/performance.md)评估行为变化。
+
 ## 从源码构建
 
 准备 Node.js 22.12 或更高版本、npm、稳定版 Rust 和相应平台的 Tauri 2 系统依赖。在仓库根目录运行以下命令。

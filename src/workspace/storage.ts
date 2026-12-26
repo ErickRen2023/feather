@@ -157,7 +157,7 @@ async function chooseNative(source: OpenSource): Promise<Storage | null> {
     bookmarkId: example ? 'example' : info.bookmark_id,
     git: example || info.single ? undefined : (request) => invoke('git_action', { id, request }),
     mode: example ? 'example' : 'disk',
-    typeFiles: (packages) => invoke('script_types', { id, packages }),
+    typeFiles: (paths) => invoke('script_types', { id, paths }),
     read: (path) => invoke('read_file', { id, path }),
     async readImage(path) {
       const bytes = await invoke<ArrayBuffer>('read_image', { id, path })

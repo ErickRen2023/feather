@@ -1,6 +1,6 @@
 import type { Workbench } from '../workspace/workbench'
 import { analyzeJava } from './java'
-import { family, type RequestMap, type Signature } from './model'
+import { isScript, family, type RequestMap, type Signature } from './model'
 import {
   Lines,
   plain,
@@ -75,7 +75,7 @@ export async function assist<T extends Action>(
   pos: number,
 ): Promise<RequestMap[T]> {
   const client = wb.client
-  if (family(path) === 'js') await wb.scriptTypes.load(wb.documents)
+  if (isScript(path)) await wb.scriptTypes.load(path)
   if (family(path) === 'py') await wb.python?.prepare()
   else {
     const result = await native(wb, action, path, pos).catch(() => undefined)

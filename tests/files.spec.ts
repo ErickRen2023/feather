@@ -64,18 +64,52 @@ test('Markdown resolves project images and file links without loading remote res
   writeFileSync(join(folder, 'local.png'), pixel)
   writeFileSync(
     join(folder, 'README.md'),
-    '# Local\n\n![pixel](./local.png) ![remote](https://invalid.test/pixel.png)\n\n[Open notes](./notes.txt)',
+    '# Local\n\n![pixel](./local.png) ![outside](../local.png) ![remote](https://invalid.test/pixel.png)\n\n[Open notes](./notes.txt)',
   )
   writeFileSync(join(folder, 'notes.txt'), 'Hello, Markdown')
   await connectDesktop(p, folder)
   await p.goto('/')
   const preview = p.locator('.markdown-preview')
   await expect(preview.getByRole('img', { name: 'pixel' })).toHaveJSProperty('naturalWidth', 1)
-  await expect(preview.getByRole('img')).toHaveCount(1)
+  await expect(preview.getByRole('img')).toHaveCount(2)
+  await expect(preview.getByRole('img', { name: 'outside' })).not.toHaveAttribute('src', /.+/)
   expect(requests).toHaveLength(0)
   await preview.getByRole('link', { name: 'Open notes' }).click()
   await expect(active(p)).toContainText('notes.txt')
   await expect(p.locator('.cm-content')).toHaveText('Hello, Markdown')
+})
+
+test('Markdown preview rejects links above the project root but allows in-project parent links', async ({
+  page: p,
+}) => {
+  mkdirSync(join(folder, 'docs'))
+  writeFileSync(join(folder, 'lib.md'), '# Inside')
+  writeFileSync(join(folder, 'README.md'), '[Outside](../lib.md)\n\n[Encoded](%2e%2e/lib.md)')
+  writeFileSync(
+    join(folder, 'docs', 'guide.md'),
+    '[Too far](../../lib.md)\n\n[Valid](../lib.md?view=1#inside)',
+  )
+  await connectDesktop(p, folder)
+  await p.goto('/')
+  await p.locator('.tree-row[title="README.md"]').click()
+  const preview = p.locator('.markdown-preview')
+  const follow = (name: string) => preview.getByRole('link', { name, exact: true }).click()
+  for (const [name, href] of [
+    ['Outside', '../lib.md'],
+    ['Encoded', '%2e%2e/lib.md'],
+  ]) {
+    await follow(name)
+    await expect(p.locator('.toast')).toHaveText(href)
+    await expect(active(p)).toContainText('README.md')
+  }
+  await p.locator('.tree-row[title="docs"]').click()
+  await p.locator('.tree-row[title="docs/guide.md"]').click()
+  await follow('Too far')
+  await expect(p.locator('.toast')).toContainText('../../lib.md')
+  await expect(active(p)).toContainText('guide.md')
+  await follow('Valid')
+  await expect(active(p)).toContainText('lib.md')
+  await expect(preview.locator('h1')).toHaveText('Inside')
 })
 
 test('the desktop sample has a real absolute location and preserves edits on relaunch', async ({

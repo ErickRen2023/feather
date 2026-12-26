@@ -29,6 +29,58 @@ async function project(page: Page, files: Record<string, string>, confirmGo?: ()
 
 const goMod = 'module example.test/app\n\ngo 1.22\n'
 
+test('external libraries discover nested projects before trust and skip bundled examples', async ({
+  page,
+}) => {
+  const p = await project(page, {
+    'README.md': '# Mixed workspace',
+    Makefile: 'all:\n\ttrue\n',
+    'services/api/go.mod': goMod,
+    'services/api/cmd/main.go': 'package main\nfunc main() {}\n',
+    'apps/web/package.json': '{"name":"web"}',
+    // Beyond the initial source index. Expanding the group should resolve
+    // the module without having to open a source tab first.
+    'apps/web/src/main.ts': 'import { label } from "weather"\nlabel()\n//' + ' '.repeat(350001),
+    'apps/web/node_modules/weather/package.json': '{"version":"1.2.0","types":"index.d.ts"}',
+    'apps/web/node_modules/weather/index.d.ts': 'export function label(): string',
+    '.tools/runtime/protobuf/examples/AddPerson.java': 'class AddPerson {}',
+    '.tools/runtime/protobuf/examples/go/go.mod': 'module bundled',
+    'services/api/vendor/thirdparty/pom.xml': pom('library'),
+    'services/api/vendor/thirdparty/README.java': 'class Sample {}',
+  })
+  try {
+    const tree = page.locator('.tree[role=tree]')
+    const item = (name: string) => tree.getByRole('treeitem', { name, exact: true })
+    await item('外部库').click()
+    await expect(tree.locator('.java-branch .java-heading span.truncate')).toHaveText([
+      '外部库',
+      'Go',
+      'JavaScript / TypeScript',
+    ])
+    await expect(tree.locator('.branch-note')).toHaveText(['services/api', 'apps/web'])
+    await expect(item('.tools')).toBeVisible()
+    await expect(page.locator('.maven-rail')).toHaveCount(0)
+    await item('Go').click()
+    await item('打开 Go 面板').click()
+    await expect(page.locator('aside.go')).toContainText('信任并导入 Go 工程')
+    await expect(tree).not.toContainText('Go SDK')
+    await item('JavaScript / TypeScript').click()
+    await item('weather 1.2.0').click()
+    await item('index.d.ts').click()
+    await expect(page.locator('.current .cm-content')).toContainText('export function label')
+    await expect(page.locator('.current .cm-content')).toHaveAttribute('contenteditable', 'false')
+    p.write('services/api/client/pom.xml', pom('client'))
+    await page.getByRole('button', { name: '刷新项目', exact: true }).click()
+    await expect(item('Java')).toBeVisible()
+    rmSync(p.path('services/api/client'), { recursive: true })
+    await page.getByRole('button', { name: '刷新项目', exact: true }).click()
+    await expect(item('Java')).toHaveCount(0)
+    await expect(item('Go')).toBeVisible()
+  } finally {
+    await p.close()
+  }
+})
+
 test('the first and last Go file control the right rail independently of Maven', async ({ page }) => {
   test.setTimeout(55000)
   const p = await project(page, { 'main.ts': 'export const ready = true\n' })
@@ -97,6 +149,7 @@ test.describe('real Go tools', () => {
       '../helper/helper.go': 'package helper\nconst Label = "local dependency"\n',
       'other/go.mod': 'module example.test/other\ngo 1.22\n',
       'other/value.go': 'package other\nconst Value = 1\n',
+      '.tools/runtime/examples/go/go.mod': 'module bundled\ngo 1.22\n',
     })
     try {
       const panel = await trust(page)
@@ -116,7 +169,11 @@ test.describe('real Go tools', () => {
         page.getByRole('treeitem', { name, exact: typeof name === 'string' })
       await expect(node('外部库')).toHaveCount(1)
       await node('外部库').click()
-      await node('Go · example.test/app').click()
+      await node('Java').click()
+      if (spawnSync('javac', ['-version']).status === 0)
+        await expect(node(/^JDK /)).toBeVisible({ timeout: 30000 })
+      await node('Go').click()
+      await node('example.test/app').click()
       await node('Go Modules').click()
       const dependency = node(/^example\.test\/helper@v0\.0\.0/)
       expect(await dependency.getAttribute('title')).toContain(p.path('../helper'))
@@ -237,7 +294,7 @@ replace example.test/unused => ../unused
       }
       expect(read('vendor/modules.txt')).toContain('example.test/used')
       await page.getByRole('treeitem', { name: '外部库' }).click()
-      await page.getByRole('treeitem', { name: 'Go · example.test/app' }).click()
+      await page.getByRole('treeitem', { name: 'example.test/app', exact: true }).click()
       await page.getByRole('treeitem', { name: 'Go Modules' }).click()
       const source = page.getByRole('treeitem', { name: /example\.test\/used.*vendor/ })
       await source.click()
@@ -505,6 +562,7 @@ test.describe('Go workflow across workspace changes', () => {
       const node = (name: string | RegExp) =>
         page.getByRole('treeitem', { name, exact: typeof name === 'string' })
       await node('外部库').click()
+      await node('Go').click()
       await node(/^Go SDK go1\./).click()
       await node('fmt').click()
       await node('print.go').click()
@@ -527,6 +585,8 @@ test.describe('Go workflow across workspace changes', () => {
       await expect(trust).toBeEnabled()
       await expect(page.locator('.go-launch')).toHaveCount(0)
       await expect(item('Go Run')).toHaveCount(0)
+      await expect(node(/^Go SDK go1\./)).toHaveCount(0)
+      await expect(node('打开 Go 面板')).toBeVisible()
       await expect(maven).toBeVisible()
       await goEvidence(page, 'U19-revoked')
     } finally {

@@ -22,6 +22,10 @@ mod environment;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Request {
+    Scope {
+        module: String,
+        request: Box<Request>,
+    },
     Probe {
         #[serde(default)]
         folders: Vec<String>,
@@ -61,6 +65,7 @@ pub enum Request {
 struct State {
     id: u64,
     runtime: Option<Arc<Runtime>>,
+    scopes: BTreeMap<String, Arc<Service>>,
     job: Option<Arc<Job>>,
 }
 #[derive(Default)]
@@ -71,8 +76,18 @@ import json, sys, sysconfig, os
 from importlib import metadata
 stdlib = sysconfig.get_path("stdlib")
 sites = [p for p in sys.path if p and os.path.isdir(p) and p.endswith(("site-packages","dist-packages"))]
+# In isolated mode sys.path has no project cwd/PYTHONPATH. Entries added by
+# the approved environment's .pth files are editable roots, not stdlib.
+base = {os.path.realpath(p) for p in (stdlib,sysconfig.get_path("platstdlib"),sysconfig.get_config_var("DESTSHARED")) if p}
+sites += [p for p in sys.path if p and p not in sites and os.path.isdir(p) and os.path.realpath(p) not in base and os.path.basename(p) != 'lib-dynload']
+editable = {}
+for finder in sys.meta_path:
+    module = sys.modules.get(getattr(finder, "__module__", ""))
+    if module and module.__name__.startswith("__editable__"):
+        for name, path in vars(module).get("MAPPING",{}).items():
+            if name.isidentifier() and isinstance(path,str) and os.path.isdir(path): editable[name] = path
 packages = sorted({(d.metadata.get("Name") or "?", d.version or "?") for d in metadata.distributions()})
-print(json.dumps({"version":"%d.%d" % sys.version_info[:2],"prefix":sys.prefix, "venv":sys.prefix!=sys.base_prefix or hasattr(sys,"real_prefix"),"stdlib":stdlib,"sites":sites,"packages":packages}))
+print(json.dumps({"version":"%d.%d" % sys.version_info[:2],"prefix":sys.prefix, "venv":sys.prefix!=sys.base_prefix or hasattr(sys,"real_prefix"),"stdlib":stdlib,"sites":sites,"editable":editable,"packages":packages}))
 "#;
 #[derive(Deserialize)]
 struct Info {
@@ -81,6 +96,8 @@ struct Info {
     version: String,
     stdlib: PathBuf,
     sites: Vec<PathBuf>,
+    #[serde(default)]
+    editable: BTreeMap<String, PathBuf>,
     packages: Vec<(String, String)>,
 }
 struct Runtime {
@@ -88,6 +105,7 @@ struct Runtime {
     venv: Option<PathBuf>,
     exe: PathBuf,
     roots: Vec<PathBuf>,
+    editable: BTreeMap<String, PathBuf>,
 }
 
 fn entries(dir: &Path) -> Vec<(String, bool)> {
@@ -180,7 +198,7 @@ impl Runtime {
             let Ok(site) = site.canonicalize() else {
                 continue;
             };
-            if roots.contains(&site) {
+            if site.parent().is_none() || roots.contains(&site) {
                 continue;
             }
             for (name, _) in entries(&site) {
@@ -191,6 +209,16 @@ impl Runtime {
             }
             roots.push(site);
         }
+        let editable: BTreeMap<_, _> = info
+            .editable
+            .into_iter()
+            .filter_map(|(name, p)| {
+                let p = p.canonicalize().ok()?;
+                p.parent()?;
+                modules.insert(name.clone());
+                Some((name, p))
+            })
+            .collect();
         let data = json!({
             "interpreter":exe, "version":info.version, "prefix":info.prefix, "venv":info.venv,
             "roots":roots,"modules":modules,"packages":info.packages
@@ -200,6 +228,7 @@ impl Runtime {
             Self {
                 exe,
                 roots,
+                editable,
                 identity,
                 venv,
             },
@@ -236,21 +265,58 @@ impl Runtime {
         // Bound both file count and total transfer. Only load requested top-level
         // packages and their submodules, not an entire scientific installation.
         let mut visited = 0;
-        'outer: for name in modules {
+        // All explicitly requested entry points precede transitive imports.
+        // Never import user packages in the probe or evaluate Python text.
+        static IMPORT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?m)(?:^|;)[ \t]*(?:from[ \t]+(\w+)|import[ \t]+([^;#\n]+))")
+                .unwrap()
+        });
+        let mut queue = std::collections::VecDeque::from(modules);
+        let mut seen = BTreeSet::new();
+        'outer: while let Some(name) = queue.pop_front() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            if seen.len() > 512 {
+                partial = true;
+                break;
+            }
             if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 continue;
             }
-            for dir in self.roots.iter().skip(1) {
+            for (dir, editable) in self
+                .roots
+                .iter()
+                .skip(1)
+                .map(|p| (p, false))
+                .chain(self.editable.get(&name).map(|p| (p, true)))
+            {
                 let root = Self::library(dir)?;
                 let mut pending = vec![name.clone(), format!("{name}.py"), format!("{name}.pyi")];
-                let before = files.len();
+                if editable {
+                    pending = entries(dir)
+                        .into_iter()
+                        .map(|(entry, _)| format!("{name}/{entry}"))
+                        .collect();
+                }
+                let regular = editable
+                    || [".py", ".pyi", "/__init__.py", "/__init__.pyi"]
+                        .iter()
+                        .any(|s| {
+                            root.resolve(&format!("{name}{s}"))
+                                .is_ok_and(|p| p.is_file())
+                        });
                 while let Some(rel) = pending.pop() {
                     visited += 1;
                     if visited > 7500 || files.len() >= 2500 || bytes >= 12_000_000 {
                         partial = true;
                         break 'outer;
                     }
-                    let Ok(path) = root.resolve(&rel) else {
+                    let Ok(path) = root.resolve(if editable {
+                        &rel[name.len() + 1..]
+                    } else {
+                        &rel
+                    }) else {
                         continue;
                     };
                     if path.is_dir() {
@@ -262,14 +328,43 @@ impl Runtime {
                     } else if path.is_file() {
                         match read(&path) {
                             Ok(text) => {
+                                if files.contains_key(&rel) {
+                                    continue;
+                                }
+                                if bytes + text.len() > 12_000_000 {
+                                    partial = true;
+                                    continue;
+                                }
                                 bytes += text.len();
+                                for caps in IMPORT.captures_iter(&text) {
+                                    if queue.len() >= 4096 {
+                                        partial = true;
+                                        break;
+                                    }
+                                    for item in caps
+                                        .get(1)
+                                        .or_else(|| caps.get(2))
+                                        .unwrap()
+                                        .as_str()
+                                        .split(',')
+                                    {
+                                        if let Some(key) = item
+                                            .trim()
+                                            .split(['.', ' ', '\t'])
+                                            .next()
+                                            .filter(|s| !s.is_empty() && !seen.contains(*s))
+                                        {
+                                            queue.push_back(key.to_string())
+                                        }
+                                    }
+                                }
                                 files.insert(rel, text);
                             }
                             Err(_) => partial = true,
                         }
                     }
                 }
-                if files.len() != before {
+                if regular {
                     break;
                 }
             }
@@ -333,6 +428,9 @@ impl Service {
         if let Some(job) = state.job.take() {
             job.stop()
         }
+        for child in state.scopes.values() {
+            child.reset(0)
+        }
         *state = State {
             id,
             ..State::default()
@@ -348,6 +446,33 @@ impl Service {
         let mut state = self.0.lock().unwrap();
         if state.id != root.id {
             return Err(tr("project.changed").into());
+        }
+        if let Request::Scope { module, request } = request {
+            if matches!(*request, Request::Scope { .. })
+                || (!state.scopes.contains_key(&module) && state.scopes.len() >= 64)
+            {
+                return Err(tr("file.invalidPath").into());
+            }
+            let path = root.resolve(&module)?;
+            if !path.is_dir() {
+                return Err(tr("file.invalidPath").into());
+            }
+            let mut child = Root::new(path, false)?;
+            if !child.directory()?.starts_with(root.directory()?) {
+                return Err(tr("file.invalidPath").into());
+            }
+            child.id = root.id;
+            let session = state
+                .scopes
+                .entry(module)
+                .or_insert_with(|| {
+                    let session = Arc::new(Self::default());
+                    session.reset(root.id);
+                    session
+                })
+                .clone();
+            drop(state);
+            return session.action(&child, *request, confirm);
         }
         match request {
             Request::Logs => {
@@ -590,6 +715,7 @@ mod tests {
             identity: environment::Identity::read(&env::current_exe().unwrap()).unwrap(),
             venv: None,
             roots: vec![base, site],
+            editable: BTreeMap::new(),
         };
         for bad in [
             "2/a.py",
@@ -621,6 +747,7 @@ mod tests {
             identity: environment::Identity::read(&env::current_exe().unwrap()).unwrap(),
             venv: None,
             roots: vec![],
+            editable: BTreeMap::new(),
         };
         let (cmd, filter) = runtime
             .command(

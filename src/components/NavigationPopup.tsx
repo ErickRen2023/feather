@@ -7,13 +7,13 @@ import type { NavigationCandidates, Workbench } from '../workspace/workbench'
 import { FileIcon, Tool } from './Icons'
 
 // Hits are grouped by file. Build its line index just once, including for same-line calls.
-function previews(hits: NavigationCandidates['hits'], documents: Map<string, string>) {
+function previews(hits: NavigationCandidates['hits'], wb: Workbench) {
   let path: string | undefined
   let doc: Text
   return hits.map((hit) => {
     if (path !== hit.path) {
       path = hit.path
-      doc = Text.of((documents.get(path) ?? '').split('\n'))
+      doc = Text.of((wb.snapshotText(path) ?? (hit as { text?: string }).text ?? '').split('\n'))
     }
     if (!doc.length && hit.preview !== undefined) {
       const col = Math.max(0, (hit.column ?? 1) - 1)
@@ -47,7 +47,7 @@ export function NavigationPopup({ wb, list }: Props) {
   const popup = useRef<HTMLDivElement>(null)
   const options = useRef<HTMLDivElement>(null)
   const [selected, select] = useState(0)
-  const rows = useMemo(() => previews(list.hits, wb.documents), [list, wb])
+  const rows = useMemo(() => previews(list.hits, wb), [list, wb])
   const count = tr(
     list.kind === 'references'
       ? 'nav.referenceCount'

@@ -165,7 +165,7 @@ export function BookmarkPicker({
   const list = wb.bookmarks
     .map((mark) => ({
       mark,
-      text: lineInfo(wb.documents.get(mark.path) ?? '', mark.from).line,
+      text: lineInfo(wb.snapshotText(mark.path) ?? '', mark.from).line,
     }))
     .filter(({ mark, text }) =>
       ('#' + (mark.digit ?? '') + ' ' + mark.path + ':' + mark.line + ' ' + text)
@@ -245,8 +245,8 @@ export function Finder({ wb, close }: { wb: Workbench; close: () => void }) {
     if (!bySymbol) return
     let current = true
     wb.sync()
-    void wb.client
-      .ask('symbols', '', 0, q)
+    void wb.services
+      .request('workspaceSymbols', '', 0, q)
       .then((list) => {
         if (current) setSymbols(list)
       })
@@ -257,7 +257,10 @@ export function Finder({ wb, close }: { wb: Workbench; close: () => void }) {
   }, [bySymbol, q, wb])
   const list = bySymbol
     ? symbols
-    : wb.project.entries
+    : [
+        ...wb.project.entries,
+        ...(q ? [...wb.libraryFiles].map((path) => ({ path, folder: false })) : []),
+      ]
         .filter((e) => !e.folder && e.path.toLowerCase().includes(q))
         .sort(
           (a, b) =>
