@@ -78,6 +78,50 @@ test('clangd resolves overloaded C++ declarations, header paths, buffers and the
     f.close()
   }
 })
+test('clangd uses unsaved overloads on first lookup, after edits and after idle', async () => {
+  test.skip(process.env.FEATHER_CLANG_IT !== '1')
+  const caller = '#include "api.hh"\nint main(){return readSensor(1.5);}'
+  const header = 'int readSensor(int);\nint readSensor(double);'
+  const f = fixture('cpp', {
+    'main.cpp': caller,
+    'include/api.hh': header,
+    'other/api.hh': 'int readSensor(double);',
+  })
+  const check = async (name: string, contents: string) => {
+    const buffers = contents === header ? {} : { 'include/api.hh': contents }
+    const hits = await f.query(
+      'main.cpp',
+      caller.replace('readSensor', name),
+      name,
+      'definition',
+      buffers,
+    )
+    const from = contents.indexOf(name + '(double)')
+    expect(hits).toMatchObject([{ path: 'include/api.hh', from, to: from + name.length }])
+  }
+  try {
+    await f.call('trust')
+    await check('readSensor', header)
+    for (const name of ['liveSensor', 'newSensor', 'aLongerSensorName']) {
+      const draft = header.replaceAll('readSensor', name)
+      await check(name, draft)
+      await f.call('idle')
+      await check(name, draft)
+      // A query from the header can sync its new text before we return to the caller.
+      const reversed = draft.split('\n').reverse().join('\n')
+      await f.query('include/api.hh', reversed, name, 'documentSymbol', {
+        'main.cpp': caller.replace('readSensor', name),
+      })
+      await check(name, reversed)
+      await check(name, draft)
+    }
+    await check('readSensor', header)
+    expect(readFileSync(join(f.root, 'main.cpp'), 'utf8')).toBe(caller)
+    expect(readFileSync(join(f.root, 'include/api.hh'), 'utf8')).toBe(header)
+  } finally {
+    f.close()
+  }
+})
 test('rust-analyzer resolves reexports, a path crate, a real registry dependency and rust-src', async () => {
   test.skip(process.env.FEATHER_RUST_IT !== '1')
   test.setTimeout(90000)

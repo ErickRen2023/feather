@@ -363,10 +363,18 @@ fn query(conn: &mut Connection, root: &Root, model: &Model, r: Request) -> Resul
             open.insert(uri(&root.resolve(&name)?)?, text);
         }
     }
+    // clangd caches preambles. A header edit can arrive while the header
+    // itself is active, so also reparse when returning to an open caller.
+    let reparse = matches!(model.language.as_str(), "c" | "cpp")
+        && (conn.last_active != active
+            || conn.documents.len() != open.len()
+            || open
+                .iter()
+                .any(|(name, text)| name != &active && conn.documents.get(name) != Some(text)));
     for closed in conn
         .documents
         .keys()
-        .filter(|uri| !open.contains_key(*uri))
+        .filter(|uri| !open.contains_key(*uri) || (reparse && *uri == &active))
         .cloned()
         .collect::<Vec<_>>()
     {
@@ -378,8 +386,12 @@ fn query(conn: &mut Connection, root: &Root, model: &Model, r: Request) -> Resul
         conn.published.remove(&closed);
     }
     for (name, text) in &open {
-        conn.update(name, text)?
+        if name != &active {
+            conn.update(name, text)?
+        }
     }
+    conn.update(&active, &open[&active])?;
+    conn.last_active.clone_from(&active);
     let lines = Lines::new(&open[&active]);
     let doc = json!({"uri":active});
     let op = &r.operation;

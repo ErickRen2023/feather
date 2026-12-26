@@ -324,6 +324,18 @@ impl Model {
             "--header-insertion=never".into(),
             "--log=error".into(),
         ];
+        // Older clangd versions reject this flag at startup.
+        if let Some(server) = &self.tools.server {
+            let flag = "--use-dirty-headers";
+            if job
+                .output(self.command(server).arg("--help-hidden"), Some(&[]))
+                .is_ok_and(|out| {
+                    out.status.success() && String::from_utf8_lossy(&out.stdout).contains(flag)
+                })
+            {
+                self.arguments.push(flag.into());
+            }
+        }
         if !config.sdk.is_empty() {
             if let Some(sdk) = &self.tools.sdk {
                 self.arguments
