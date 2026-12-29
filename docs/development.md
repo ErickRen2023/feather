@@ -8,6 +8,8 @@
 
 [工程阅读开发与复测](reading/development.md)说明如何注册语言、复用桌面协议、隔离外部文件、添加真实样例及按需启用集成测试。对照[改造前矩阵](reading/baseline.md)、[当前矩阵](reading/matrix.md)及[性能记录](reading/performance.md)评估行为变化。
 
+[全文搜索与磁盘同步](reading/search-sync.md)记录独立扫描、结果分页、文件监听、冲突处理、语言服务失效规则和基准测试的复现步骤。改动文件访问或保存逻辑时，请同时运行 `tests/disk.test.ts` 和 `tests/reliability.spec.ts`。
+
 ## 从源码构建
 
 准备 Node.js 22.12 或更高版本、npm、稳定版 Rust 和相应平台的 Tauri 2 系统依赖。在仓库根目录运行以下命令。

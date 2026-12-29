@@ -1,4 +1,4 @@
-import { type Location, type SymbolInfo, fileName } from '../model'
+import { type Location, type SymbolInfo, fileName, localCandidate } from '../model'
 import { Document, type Item, markup, languages, normalize, typeOf, unescapePath } from './document'
 import { readMarkup, slug } from './markup'
 import { readCode } from './code'
@@ -90,16 +90,15 @@ export class LinkIndex {
     const name = unescapePath((split < 0 ? raw : raw.slice(0, split)).split('?')[0])
     const anchor = split < 0 ? '' : unescapePath(raw.slice(split + 1))
     const paths = name ? this.filesFor(d, name) : [d.path]
-    return paths.flatMap<SymbolInfo>((path) => {
-      if (!anchor) return [{ path, from: 0, to: 0, name: fileName(path), kind: 'file' }]
-      const doc = this.get(path)
-      return doc.symbols.filter(
-        (s) =>
-          s.key === 'json:' + anchor ||
-          s.key === 'anchor:' + anchor ||
-          (doc.lang === 'md' && s.key === 'anchor:' + slug(anchor)),
-      )
-    })
+    return paths.flatMap((path) => this.anchor(path, anchor))
+  }
+  anchor(path: string, anchor: string): SymbolInfo[] {
+    if (!anchor) return [{ path, from: 0, to: 0, name: fileName(path), kind: 'file' }]
+    const doc = this.get(path)
+    const heading = doc.lang === 'md' ? 'anchor:' + slug(anchor) : undefined
+    return doc.symbols.filter(
+      (s) => s.key === 'json:' + anchor || s.key === 'anchor:' + anchor || s.key === heading,
+    )
   }
   private resolve(d: Document, use: Item): SymbolInfo[] {
     if (use.declaration) return [use]
@@ -113,6 +112,9 @@ export class LinkIndex {
       this.declarations.set(use.key, found)
     }
     if (!found.length) return []
+    // The declaration cache is shared by Java and Kotlin. Apply visibility
+    // at lookup time so the first caller cannot widen a later caller's scope.
+    if (d.lang === 'java') found = found.filter((s) => localCandidate(d.path, s.path))
     if (use.kind === 'class' && !use.owner)
       found = preferred(found, (s) => !['function', 'variable'].includes(s.kind))
     if (d.lang === 'sql')
@@ -248,6 +250,7 @@ export class LinkIndex {
     const target = defs[0]
     const uses: Location[] = []
     for (const doc of this.related(this.get(target.path))) {
+      if (!localCandidate(path, doc.path)) continue
       if (localOnly && doc.path !== origin.path) continue
       for (const use of doc.uses) {
         if ('key' in target && use.key !== target.key && !use.target) continue
@@ -269,6 +272,7 @@ export class LinkIndex {
     if (!base) return []
     const hits: SymbolInfo[] = []
     for (const d of this.related(this.get(path))) {
+      if (!localCandidate(path, d.path)) continue
       for (const candidate of d.symbols) {
         if (!candidate.inheritance?.split('|').includes(base)) continue
         const namespace = this.get(s.path).namespace

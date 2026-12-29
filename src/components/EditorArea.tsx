@@ -1,3 +1,5 @@
+import { download } from '../workspace/storage'
+import { encode } from '../workspace/text'
 import { tr } from '../i18n'
 import { createPortal } from 'react-dom'
 import {
@@ -47,6 +49,7 @@ type Props = {
   empty: ReactNode
   zoomPane?: Pane
   zoom: ReactNode
+  compare: () => void
   close: (group: Pane, tabs: Buffer[]) => void
   menu: (
     name: 'gutter' | 'code' | 'tab',
@@ -106,6 +109,7 @@ function EditorGroup({
   layout: g,
   empty,
   close,
+  compare,
   menu,
   zoom,
   zoomPane,
@@ -188,7 +192,15 @@ function EditorGroup({
               }}
             >
               <button role="tab" aria-selected={t === b} title={sourceLabel(t.path)}>
-                <FileIcon path={t.path} />
+                {t.external ? (
+                  <CircleAlert
+                    className="external-icon"
+                    size={14}
+                    aria-label={tr(`external.${t.external.kind}`)}
+                  />
+                ) : (
+                  <FileIcon path={t.path} />
+                )}
                 {fileName(t.path)}
               </button>
               <button
@@ -311,10 +323,41 @@ function EditorGroup({
               </button>
             )}
           </div>
+          {b.external && (
+            <div className="external-notice" role="status">
+              <span>{tr(`external.${b.external.kind}`)}</span>
+              {b.external.kind === 'changed' ? (
+                <>
+                  <button onClick={compare}>{tr('external.compare')}</button>
+                  <button onClick={() => wb.keepLocal(b)}>{tr('external.local')}</button>
+                  <button onClick={compare}>{tr('external.reload')}</button>
+                </>
+              ) : (
+                <>
+                  {b.external.kind === 'deleted' && (
+                    <>
+                      {!b.external.kept && (
+                        <button onClick={() => wb.keepLocal(b)}>{tr('external.keep')}</button>
+                      )}
+                      {!(wb.project.single && wb.project.webSource) && (
+                        <button disabled={wb.isSaving(b)} onClick={() => void wb.restoreFile(b)}>
+                          {tr('external.restore')}
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <button onClick={() => void download(b.path, encode(b)).catch((e) => wb.alert(e))}>
+                    {tr('external.export')}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           <div className="editor-body">
             <div className="editor-source" hidden={markdown && mdMode === 'preview'}>
               <Editor
-                key={b.reload ?? 0}
+                path={b.path}
+                readOnly={!!b.library || (!dirty(b) && wb.isReadOnly(b.path))}
                 wb={wb}
                 group={g}
                 buffer={b}

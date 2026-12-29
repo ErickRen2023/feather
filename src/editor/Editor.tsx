@@ -48,10 +48,17 @@ import { stickyHeaders } from './sticky'
 import { minimap, minimapRefresh } from './minimap'
 
 const languageUI = new Compartment(),
+  access = new Compartment(),
   lang = new Compartment(),
   prefs = new Compartment(),
   goActions = new Compartment(),
   markers = new Compartment()
+const restricted = [
+  EditorState.readOnly.of(true),
+  EditorView.editable.of(false),
+  EditorView.contentAttributes.of({ tabindex: '0', 'aria-readonly': 'true' }),
+  EditorState.transactionFilter.of((tr) => (tr.docChanged ? [] : tr)),
+]
 const marker = new (class extends GutterMarker {
   elementClass = 'cm-bookmarked'
 })()
@@ -130,6 +137,8 @@ function editorLanguage() {
 type Props = {
   wb: Workbench
   buffer: Buffer
+  path: string
+  readOnly: boolean
   settings: Settings
   group: Pane
   goRevision?: number
@@ -139,6 +148,8 @@ type Props = {
 export const Editor = memo(function Editor({
   wb,
   buffer: b,
+  path,
+  readOnly,
   settings,
   marks,
   group,
@@ -149,7 +160,6 @@ export const Editor = memo(function Editor({
   const language = locale()
   const indent = wb.indent(b.path, settings)
   useLayoutEffect(() => {
-    const revision = b.reload
     const saved = group.positions.get(b)
     group.positions.delete(b)
     let state =
@@ -158,14 +168,7 @@ export const Editor = memo(function Editor({
         doc: b.beforeFormat ?? b.text,
         extensions: [
           languageUI.of(editorLanguage()),
-          b.library || wb.isReadOnly(b.path)
-            ? [
-                EditorState.readOnly.of(true),
-                EditorView.editable.of(false),
-                EditorView.contentAttributes.of({ tabindex: '0', 'aria-readonly': 'true' }),
-                EditorState.transactionFilter.of((tr) => (tr.docChanged ? [] : tr)),
-              ]
-            : [],
+          access.of(readOnly ? restricted : []),
           lineNumbers(),
           highlightActiveLineGutter(),
           highlightSpecialChars(),
@@ -223,6 +226,7 @@ export const Editor = memo(function Editor({
     }
     const view = new EditorView({ state, parent: host.current!, scrollTo: saved?.scroll })
     group.view = view
+    group.viewBuffer = b
     if (group === wb.current) {
       wb.updateCursor()
       if (!wb.git.manual) wb.position()
@@ -230,11 +234,19 @@ export const Editor = memo(function Editor({
     }
     return () => {
       b.composing = false
-      if (revision === b.reload && group.tabs.includes(b)) group.positions.set(b, editorPosition(view))
-      if (group.view === view) group.view = undefined
+      if (group.tabs.includes(b)) group.positions.set(b, editorPosition(view))
+      if (group.view === view) {
+        group.view = undefined
+        group.viewBuffer = undefined
+      }
       view.destroy()
     }
   }, [b, wb, group])
+  useLayoutEffect(() => {
+    const view = group.view
+    if (view && view.state.readOnly !== readOnly)
+      view.dispatch({ effects: access.reconfigure(readOnly ? restricted : []) })
+  }, [b, group, readOnly])
   useLayoutEffect(() => {
     const view = group.view
     if (!view || view.contentDOM.lang === language) return
@@ -252,7 +264,7 @@ export const Editor = memo(function Editor({
   useLayoutEffect(() => {
     const view = group.view
     if (view) view.dispatch({ effects: goActions.reconfigure(goGutter(wb, b.path)) })
-  }, [wb, b, group, goRevision, language, settings.disabledPlugins])
+  }, [wb, b, path, group, goRevision, language, settings.disabledPlugins])
   useLayoutEffect(() => {
     const view = group.view
     if (view) view.dispatch({ effects: prefs.reconfigure(preferences(wb, b.path, settings, b.library)) })
@@ -260,6 +272,7 @@ export const Editor = memo(function Editor({
     b,
     wb,
     indent,
+    path,
     settings.minimap,
     settings.sticky,
     settings.wrap,
@@ -285,7 +298,7 @@ export const Editor = memo(function Editor({
     return () => {
       active = false
     }
-  }, [b, wb, settings.disabledPlugins])
+  }, [b, path, wb, settings.disabledPlugins])
   useLayoutEffect(() => {
     const view = group.view
     if (!view) return
@@ -295,7 +308,7 @@ export const Editor = memo(function Editor({
         (digit === undefined ? marker : new NumberedBookmark(line, digit)).range(from),
       )
     view.dispatch({ effects: markers.reconfigure(lineNumberMarkers.of(RangeSet.of(ranges, true))) })
-  }, [b, wb, marks, language])
+  }, [b, path, wb, marks, language])
   useLayoutEffect(() => {
     const view = group.view
     view?.requestMeasure()

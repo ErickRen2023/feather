@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
-import { buildBridge } from './desktop'
-import { sample, at, editor, destination } from './reading-ui'
+import { buildBridge, connectDesktop } from './desktop'
+import { sample, at, current, editor, destination } from './reading-ui'
 test.beforeAll(buildBridge)
 test('javac binds calls to an overload, and selects only its overriding implementation', async ({
   page: p,
@@ -37,10 +37,11 @@ import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { put, dep, pom } from './mavenFixture'
-import { nativeSession } from './desktop'
 import type { Build } from '../src/workspace/maven'
 
-test('Gradle evaluates a catalog and BOM using the approved Wrapper, keeps classpaths separate and opens transitive sources', async () => {
+test('Gradle evaluates a catalog and BOM using the approved Wrapper, keeps classpaths separate and opens transitive sources', async ({
+  page: p,
+}) => {
   const zip = process.env.FEATHER_GRADLE_ZIP
   test.skip(!zip || spawnSync('gradle', ['--version']).status !== 0)
   test.setTimeout(120000)
@@ -96,7 +97,7 @@ test('Gradle evaluates a catalog and BOM using the approved Wrapper, keeps class
     { cwd: root },
   )
   rmSync(join(root, 'evaluated'))
-  const bridge = nativeSession(root, join(tmp, 'config'))
+  const bridge = await connectDesktop(p, root, false, join(tmp, 'config'))
   try {
     const options = { file: 'settings.gradle', wrapper: true }
     const request = { kind: 'gradle', options }
@@ -128,9 +129,47 @@ test('Gradle evaluates a catalog and BOM using the approved Wrapper, keeps class
     expect(target.path).toMatch(/demo\/Leaf.java$/)
     expect(target.text).toBe(leaf)
     expect([target.from, target.to]).toEqual([leaf.indexOf('read'), leaf.indexOf('read') + 4])
-    expect((await query('peer/src/main/java/Main.java')).target).toBeNull()
+    const peer = 'peer/src/main/java/Main.java'
+    expect((await query(peer)).target).toBeNull()
+
+    // The editor also has a local fallback index and a cache for closed read-only tabs.
+    await p.goto('/')
+    const open = async (path: string) => {
+      let prefix = ''
+      for (const part of path.split('/')) {
+        prefix += (prefix ? '/' : '') + part
+        const row = p.locator('.tree-row[title="' + prefix + '"]')
+        if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click()
+      }
+      await expect(current(p)).toHaveAttribute('title', path)
+    }
+    await open(peer)
+    await p.locator('button.reading-status').click()
+    await p.getByLabel('使用项目 Wrapper').check()
+    await p.getByRole('button', { name: '导入 Gradle 工程' }).click()
+    await expect(p.locator('.reading-tools')).toContainText('已导入模块', { timeout: 40000 })
+    await p.keyboard.press('Escape')
+    const cannotResolve = async () => {
+      const message = p.locator('.toast')
+      await expect(message).toBeHidden()
+      await at(p, 'read')
+      await expect(message).toContainText('无法确认目标')
+      await expect(current(p)).toHaveAttribute('title', peer)
+      await expect(p.locator('.navigation-popup')).toHaveCount(0)
+    }
+    await cannotResolve()
+    await open(main)
+    await at(p, 'read')
+    await destination(p, /leaf-1\.jar\/demo\/Leaf.java$/, leaf.split('\n')[1], 'read', 2)
+    await open(peer)
+    await cannotResolve()
+    await p.locator('.tab').filter({ hasText: 'Leaf.java' }).locator('.close-tab').click()
+    await cannotResolve()
+    await open(main)
+    await at(p, 'read')
+    await destination(p, /leaf-1\.jar\/demo\/Leaf.java$/, leaf.split('\n')[1], 'read', 2)
   } finally {
-    bridge.close()
+    await p.close()
     rmSync(tmp, { recursive: true, force: true })
   }
 })

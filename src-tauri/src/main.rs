@@ -19,7 +19,7 @@ mod project;
 mod python;
 mod reading;
 
-use project::{Entry, Root, Snapshot};
+use project::{search, watch, Entry, Root, Snapshot};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{DragDropEvent, Emitter, Manager, State, WindowEvent};
@@ -94,14 +94,16 @@ async fn choose_project(
             .map(|path| {
                 let single = if external { path.is_file() } else { single };
                 let root = Root::new(path, single)?;
-                root.list().map(|snapshot| (root, snapshot))
+                watch::snapshot(&root).map(|(snapshot, live)| (root, snapshot, live))
             })
             .transpose()
     })
     .await
     .map_err(|e| e.to_string())??;
-    if let Some((root, snapshot)) = next {
+    if let Some((root, snapshot, live)) = next {
         handle.state::<reading::Service>().reset(root.id);
+        handle.state::<search::Service>().reset(root.id);
+        handle.state::<watch::Service>().install(root.id, live);
         maven.reset(root.id);
         go.reset(root.id);
         python.reset(root.id);
@@ -121,17 +123,19 @@ async fn open_example(
     files: Vec<(String, Option<String>)>,
 ) -> Result<Snapshot, String> {
     let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let (root, snapshot) = tauri::async_runtime::spawn_blocking(move || {
+    let (root, snapshot, live) = tauri::async_runtime::spawn_blocking(move || {
         std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
         let path = Root::new(base, false)?.resolve("nimbus")?;
         std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
         let root = Root::new(path, false)?;
         root.seed_example(files)?;
-        root.list().map(|snapshot| (root, snapshot))
+        watch::snapshot(&root).map(|(snapshot, live)| (root, snapshot, live))
     })
     .await
     .map_err(|e| e.to_string())??;
     app.state::<reading::Service>().reset(root.id);
+    app.state::<search::Service>().reset(root.id);
+    app.state::<watch::Service>().install(root.id, live);
     maven.reset(root.id);
     go.reset(root.id);
     python.reset(root.id);
@@ -141,7 +145,52 @@ async fn open_example(
 
 #[tauri::command]
 async fn list_project(state: State<'_, ActiveProject>, id: u64) -> Result<Snapshot, String> {
-    state.get(id)?.list()
+    let root = state.get(id)?;
+    tauri::async_runtime::spawn_blocking(move || root.list())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn project_changes(
+    app: tauri::AppHandle,
+    state: State<'_, ActiveProject>,
+    id: u64,
+) -> Result<watch::Changes, String> {
+    let root = state.get(id)?;
+    tauri::async_runtime::spawn_blocking(move || app.state::<watch::Service>().next(&root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn project_entries(
+    state: State<'_, ActiveProject>,
+    id: u64,
+    paths: Vec<String>,
+) -> Result<Vec<Entry>, String> {
+    let root = state.get(id)?;
+    tauri::async_runtime::spawn_blocking(move || root.entries(paths))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn search_project(
+    app: tauri::AppHandle,
+    state: State<'_, ActiveProject>,
+    id: u64,
+    token: u64,
+    request: Option<search::Request>,
+) -> Result<search::Batch, String> {
+    let root = state.get(id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<search::Service>().next(root, token, request)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn cancel_search(service: State<'_, search::Service>, id: u64, token: u64) {
+    service.cancel(id, token);
 }
 
 #[tauri::command]
@@ -474,6 +523,8 @@ fn main() {
             if let WindowEvent::Destroyed = event {
                 window.state::<python::Service>().reset(0);
                 window.state::<reading::Service>().reset(0);
+                window.state::<search::Service>().reset(0);
+                window.state::<watch::Service>().reset(0);
                 window.state::<go::Service>().reset(0);
                 window.state::<maven::Service>().reset(0);
             }
@@ -500,6 +551,8 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(ActiveProject::default())
+        .manage(search::Service::default())
+        .manage(watch::Service::default())
         .manage(java::Service::default())
         .manage(maven::Service::default())
         .manage(go::Service::default())
@@ -519,6 +572,10 @@ fn main() {
             open_example,
             export_file,
             list_project,
+            project_changes,
+            project_entries,
+            search_project,
+            cancel_search,
             read_file,
             script_types,
             read_image,

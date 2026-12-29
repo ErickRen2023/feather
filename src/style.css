@@ -467,6 +467,15 @@ kbd {
   padding: 10px 15px 12px;
   line-height: 1.6;
 }
+.tree-warning {
+  align-self: stretch;
+  padding-block: 4px 8px;
+  color: var(--fg);
+}
+.tree-warning svg {
+  flex: none;
+  color: var(--yellow);
+}
 .outline,
 .result-hit {
   width: 100%;

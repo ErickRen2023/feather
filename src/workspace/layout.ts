@@ -9,6 +9,7 @@ export type Pane = {
   tabs: Buffer[]
   active?: Buffer
   view?: EditorView
+  viewBuffer?: Buffer
   positions: Map<
     Buffer,
     { state: EditorState; scroll: ReturnType<EditorView['scrollSnapshot']> | undefined }

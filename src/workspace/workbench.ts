@@ -1,11 +1,14 @@
+import { DiskSync, reconcile, type Check } from './disk'
+import { mapDocument, type Conflict } from './reload'
+import { fingerprint } from './searchModel'
 import { candidates, dependencyPath } from './demand'
 import { NativeServices } from './native'
 import { ProjectRegistry, dependencies } from './projects'
-import { projectMarker } from '../language/capabilities'
+import { isDataLanguage, projectMarker } from '../language/capabilities'
 import { LanguageServices, type Target as LanguageTarget } from '../language/services'
 import { ScriptTypes } from './scriptTypes'
 import { encode, normalized } from './text'
-import { tr } from '../i18n'
+import { locale, tr } from '../i18n'
 import { isolateHistory } from '@codemirror/commands'
 import { Text, type ChangeSet } from '@codemirror/state'
 import {
@@ -61,7 +64,8 @@ export type Buffer = {
   saveError?: string
   composing?: boolean
   beforeFormat?: string
-  reload?: number
+  external?: Conflict
+  manualSave?: boolean
   library?: boolean
   context?: string
 }
@@ -75,7 +79,7 @@ export type NavigationCandidates = {
 }
 
 export { encode }
-export const dirty = (buffer: Buffer) => buffer.text !== buffer.saved
+export const dirty = (buffer: Buffer) => buffer.text !== buffer.saved || !!buffer.external
 const AUTO_SAVE_DELAY = 500
 const isText = (path: string) =>
   !!pluginFor(path) ||
@@ -101,6 +105,9 @@ export class Workbench {
   private navigating = 0
   private lookup = 0
   private generation = 0
+  private disk!: DiskSync
+  private superseded = new Set<string>()
+  resultsStale = false
   private analysis = 0
   private timer?: number
   private messageTimer?: number
@@ -223,7 +230,16 @@ export class Workbench {
   expanded = new Set<string>()
   bookmarks: Bookmark[] = []
   check: CheckState = 'off'
+  get analysisPaused() {
+    const b = this.active
+    if (!b || b.text.length <= 500_000) return false
+    // Large data documents stay editable and formattable. Do not feed them
+    // back into the analysis worker on an explicit definition request.
+    const plugin = pluginFor(b.path)
+    return !plugin || (isDataLanguage(plugin.id) && this.pluginEnabled(b.path))
+  }
   get checkLabel() {
+    if (this.analysisPaused) return tr('language.large')
     return tr(
       this.check === 'ready'
         ? this.issues.length
@@ -235,6 +251,8 @@ export class Workbench {
   issues: Issue[] = []
   symbols: SymbolInfo[] = []
   matches: Location[] = []
+  searchRevision = 0
+  searchHistory: string[] = []
   matchName = ''
   candidates?: NavigationCandidates
   panel: Panel | null = 'project'
@@ -242,7 +260,15 @@ export class Workbench {
   message = ''
   busy = false
   indexing = false
-  partial = false
+  indexLimited = false
+  get partial() {
+    return this.indexLimited || !!this.project.truncated
+  }
+  get treeWarning() {
+    return this.project.truncated
+      ? tr('project.truncated', { count: this.project.entries.length.toLocaleString(locale()) })
+      : ''
+  }
   cursor = { line: 1, col: 1 }
   target?: Location
   constructor(
@@ -318,7 +344,7 @@ export class Workbench {
       client,
       this.registry,
       (path, text) => {
-        if (client !== this.client) return
+        if (client !== this.client || !this.registry.paths.has(path)) return
         const snapshot = this.documents.get(path) ?? text
         if (!this.documents.has(path)) this.addDocument(path, snapshot)
         client.update(path, snapshot)
@@ -338,6 +364,16 @@ export class Workbench {
     this.sendDocument(path, text)
   }
   async load(project: Storage) {
+    this.disk?.dispose()
+    this.disk = new DiskSync(
+      project,
+      (check) => this.synchronize(check),
+      (e) => this.alert(e),
+      () => this.alert(tr('external.watch')),
+    )
+    this.searchHistory = []
+    this.searchRevision++
+    this.resultsStale = false
     this.dismissCandidates()
     for (const b of this.tabs) this.cancelAutoSave(b)
     this.generation++
@@ -404,18 +440,20 @@ export class Workbench {
     }
     if (init !== this.generation) return
     this.notify()
+    this.disk.start()
     void this.index()
   }
-  private async index() {
+  private async index(verified?: Map<string, string>) {
     const generation = this.generation
+    this.superseded.clear()
     this.indexing = true
-    this.partial = !!this.project.truncated
+    this.indexLimited = false
     this.notify()
     const candidates = this.project.entries.filter(
       (e) => !e.folder && isText(e.path) && !/(\.min\.|lock\.json$)/.test(e.path),
     )
     const queue = candidates.filter((e) => e.size <= 350000 && !dependencyPath(e.path))
-    if (queue.length < candidates.length) this.partial = true
+    if (queue.length < candidates.length) this.indexLimited = true
     const current = this.active && parent(this.active.path)
     const priority = (path: string) =>
       projectMarker(fileName(path)) ? 0 : parent(path) === current ? 1 : 2
@@ -424,18 +462,23 @@ export class Workbench {
     for (let i = 0; i < queue.length; i += 8) {
       if (generation !== this.generation) return
       if (total >= 6 * 1024 * 1024 || i >= 800) {
-        this.partial = true
+        this.indexLimited = true
         break
       }
       await Promise.all(
         queue.slice(i, i + 8).map(async ({ path }) => {
           if (this.tabs.some((t) => t.path === path)) return
           try {
-            const text = normalized(await this.project.read(path))
-            if (generation !== this.generation || this.tabs.some((t) => t.path === path)) return
+            const text = verified?.get(path) ?? normalized(await this.project.read(path))
+            if (
+              generation !== this.generation ||
+              this.superseded.has(path) ||
+              this.tabs.some((t) => t.path === path)
+            )
+              return
             total += text.length
             if (text.length <= 350000) this.addDocument(path, text)
-            else this.partial = true
+            else this.indexLimited = true
           } catch {
             /* Skip unreadable, non-text and deleted files during indexing. */
           }
@@ -448,64 +491,302 @@ export class Workbench {
     this.inspect(0)
     this.notify()
   }
-  async refresh(reloadClean = false, source?: 'maven' | 'go' | 'generated') {
+  refresh(silent = false, source?: 'maven' | 'go' | 'generated') {
+    return this.disk.request({ reason: source ?? (silent ? 'git' : 'manual') })
+  }
+  checkDisk(path?: string) {
+    if (this.disk.live)
+      return this.disk.request(path ? { reason: 'activate', path } : { reason: 'focus' })
+  }
+  private invalidateResults(background = false) {
+    this.searchRevision++
+    this.associated = undefined
+    // A language tool can create files (for instance Cargo.lock) while
+    // answering a request. Drop displayed offsets immediately, but let an
+    // in-flight request revalidate its source and retry against the new tree.
+    if (background) this.candidates = undefined
+    else this.dismissCandidates()
+    if (this.matches.length) {
+      this.matches = []
+      this.resultsStale = true
+    }
+  }
+  private moved(old: string, next: string) {
+    const b = this.tabs.find((t) => t.path === old)
+    if (this.tabs.some((t) => t.path === next) || (b && this.isSaving(b))) return
+    if (b) {
+      b.path = next
+      this.reveal(next)
+    }
+    this.history.rename(old, next)
+    if (this.target?.path === old) this.target = { ...this.target, path: next }
+    if (this.bookmarks.some((m) => m.path === old)) {
+      this.bookmarks = this.bookmarks
+        .map((m) => (m.path === old ? { ...m, path: next } : m))
+        .sort(orderMarks)
+      persistBookmarks(this.project, this.bookmarks)
+    }
+    const before = this.documents.get(old)
+    if (before !== undefined) this.addDocument(next, before)
+  }
+  private forget(paths: string[]) {
+    for (const p of paths) this.documents.delete(p)
+    if (paths.length) this.client.forget(paths)
+  }
+  private async synchronize(check: Check) {
     const project = this.project
-    try {
-      const listing = await project.list()
-      if (project !== this.project) return
-      if (reloadClean) {
-        const files = new Set(listing.entries.filter((e) => !e.folder).map((e) => e.path))
-        // Refresh all clean open buffers after a branch operation, including inactive split views.
-        for (const b of [...this.tabs]) {
-          if (b.library || this.needsSave(b)) continue
-          let raw: string | null = null
-          if (files.has(b.path) || listing.truncated) {
-            try {
-              raw = await project.read(b.path)
-            } catch {
-              this.alert(tr('file.reloadFailed', { file: b.path }))
-              continue
-            }
-          }
-          if (project !== this.project) return
-          if (this.tabs.includes(b) && !this.needsSave(b) && raw !== b.original)
-            this.replaceBuffer(b.path, raw)
-        }
+    const { reason, event } = check
+    const explicit = reason === 'manual' || reason === 'git'
+    if (reason === 'poll' || (reason === 'activate' && !project.stat)) {
+      let modified = false
+      for (const b of this.tabs) {
+        if (project !== this.project) return
+        if (!b.library && (!check.path || check.path === b.path) && (await this.observe(b)))
+          modified = true
       }
-      // A dependency refresh should not tear down other languages' workers.
-      // Generation can replace existing sources without changing their size.
-      const unchanged =
-        source === 'go' &&
-        project.entries.length === listing.entries.length &&
-        project.entries.every(
-          (entry, i) => entry.path === listing.entries[i].path && entry.size === listing.entries[i].size,
-        )
-      Object.assign(project, listing)
-      if (unchanged) {
-        this.inspect(0)
+      if (project === this.project && modified) {
+        this.invalidateResults()
+        this.scriptTypes.invalidate()
+        this.inspect(40)
         this.notify()
-        return
       }
-      this.dismissCandidates()
-      this.analysis++
-      if (!source) {
+      return
+    }
+    const delta = await reconcile(project, check)
+    if (project !== this.project) return
+    const { removed, changed, files } = delta
+    const oldBranch = project.branch
+    project.entries = delta.entries
+    project.truncated = delta.truncated
+    project.branch = delta.branch
+    for (const [old, next] of delta.moved) this.moved(old, next)
+    if (delta.structural) this.registry.scan(project.entries, this.disabledPlugins)
+
+    const verifyAll = explicit || event?.full || reason === 'generated' || !project.stat
+    const tabs = this.tabs.filter(
+      (b) =>
+        !b.library &&
+        (check.path
+          ? b.path === check.path
+          : !event ||
+            event.full ||
+            changed.has(b.path) ||
+            removed.has(b.path) ||
+            event.paths.includes(b.path)),
+    )
+    let modified = delta.structural || oldBranch !== project.branch || !!event?.full
+    const external = new Set([...removed, ...changed])
+    if (this.indexing) for (const p of external) this.superseded.add(p)
+    for (const b of tabs) {
+      if (project !== this.project) return
+      if (await this.observe(b, !files.has(b.path) && !project.truncated)) {
+        modified = true
+        external.add(b.path)
+      } else external.delete(b.path)
+    }
+    if (project !== this.project) return
+    const deleted = [...removed].filter((p) => !this.tabs.some((b) => b.path === p))
+    for (const path of deleted) if (!delta.moved.has(path)) this.history.forget(path)
+    this.forget(deleted)
+
+    // Re-read cached files only. Admit new sources under the original index
+    // budgets, even during a checkout that generated thousands of files.
+    const candidates = new Set(changed)
+    if (verifyAll) for (const p of this.documents.keys()) if (files.has(p)) candidates.add(p)
+    const open = new Set(this.tabs.map((b) => b.path))
+    let size = 0
+    for (const text of this.documents.values()) size += text.length
+    let slots = Math.max(0, 800 - this.documents.size)
+    const queue: string[] = []
+    for (const p of candidates) {
+      if (open.has(p)) continue
+      const entry = files.get(p)
+      if (!entry || entry.folder) {
+        if (project.truncated) modified = true
+        continue
+      }
+      if (!this.documents.has(p)) {
+        if (changed.has(p)) modified = true
+        if (!isText(p) || dependencyPath(p) || /(\.min\.|lock\.json$)/.test(p)) continue
+        if (!slots || entry.size > 350000 || size >= 6 * 1024 * 1024) {
+          this.indexLimited = true
+          continue
+        }
+        slots--
+      }
+      queue.push(p)
+    }
+    const evict: string[] = []
+    const verified = explicit ? new Map<string, string>() : undefined
+    for (let i = 0; i < queue.length; i += 8) {
+      if (project !== this.project) return
+      await Promise.all(
+        queue.slice(i, i + 8).map(async (p) => {
+          const raw = await project.read(p).catch(() => null)
+          if (project !== this.project || this.tabs.some((t) => t.path === p)) return
+          const text = raw === null ? null : normalized(raw)
+          const before = this.documents.get(p)
+          if (text !== null) verified?.set(p, text)
+          if (text === before) {
+            external.delete(p)
+            return
+          }
+          external.add(p)
+          modified = true
+          size -= before?.length ?? 0
+          if (text === null || text.length > 350000 || size >= 6 * 1024 * 1024) {
+            evict.push(p)
+            this.indexLimited = true
+            return
+          }
+          if (before !== undefined) this.mapPositions(p, before, text)
+          size += text.length
+          this.addDocument(p, text)
+        }),
+      )
+    }
+    if (project !== this.project) return
+    this.forget(evict.filter((p) => !this.tabs.some((t) => t.path === p)))
+    if (modified || explicit) {
+      this.invalidateResults(!explicit)
+      this.scriptTypes.invalidate()
+      this.symbols = []
+      if (!explicit) this.native.invalidate(external, delta.old, removed)
+      if (reason !== 'go' && this.go && Array.from(external).some((p) => /\.(go|mod|sum|work)$/.test(p)))
+        this.go.invalidate(true)
+      for (const p of external) {
+        if (reason !== 'maven') this.maven?.saved(p)
+        if (/(?:\.gradle(\.kts)?|libs\.versions\.toml|gradle\.properties)$/.test(p))
+          this.gradle?.clear(true)
+      }
+      if (explicit) {
         this.go?.invalidate()
         if (this.python?.detected || this.python?.runtime) void this.python.discover()
-      }
-      if (!source && (this.maven?.poms.length || listing.entries.some((e) => isPom(e.path))))
-        this.maven?.invalidate()
-      this.generation++
-      this.invalidateLibraries('script')
-      this.invalidateLibraries('native')
-      if (!source) this.invalidateLibraries('java')
-      this.resetAnalysis()
-      this.documents.clear()
-      for (const b of this.tabs) if (!b.library) this.addDocument(b.path, b.text)
-      void this.index()
-      if (!reloadClean) this.alert(tr('project.refreshed'))
-    } catch (e) {
-      this.alert(e)
+        if (this.maven?.poms.length || project.entries.some((e) => isPom(e.path)))
+          this.maven?.invalidate()
+        // User-requested refresh also invalidates out-of-tree dependency caches.
+        this.generation++
+        this.invalidateLibraries('script')
+        this.invalidateLibraries('native')
+        this.invalidateLibraries('java')
+        this.resetAnalysis()
+        this.documents.clear()
+        for (const b of this.tabs) if (!b.library) this.addDocument(b.path, b.text)
+        void this.index(verified)
+      } else this.inspect(40)
     }
+    if (
+      (event?.git || modified || explicit || reason === 'focus' || changed.size) &&
+      this.git.available &&
+      !this.git.busy &&
+      !this.git.dirty
+    )
+      void this.git.refresh().catch(() => {})
+    if (reason === 'manual') this.alert(this.treeWarning || tr('project.refreshed'))
+    else if (modified || explicit || changed.size) this.notify()
+  }
+
+  // The comparison and the decision both happen after the read. An edit,
+  // save, composition or project switch can race any await in this method.
+  private async observe(b: Buffer, missing = false) {
+    const project = this.project
+    const { path } = b
+    const pending = this.saving.get(b)
+    if (pending) await pending
+    if (project !== this.project || !this.tabs.includes(b)) return false
+    const original = b.original
+    const raw = await project.read(path).catch((e) => {
+      if (e?.name === 'NotFoundError' || (e?.message ?? e) === tr('file.missing')) missing = true
+      return null
+    })
+    if (project !== this.project || !this.tabs.includes(b) || b.path !== path) return false
+    if (this.isSaving(b) || b.original !== original) {
+      void this.checkDisk(path)
+      return false
+    }
+    if (raw === original) {
+      if (!b.external) return false
+      b.external = undefined
+      if (!dirty(b)) b.saveError = undefined
+      // Restoring the original after a failed save must not silently retry
+      // an old draft. Only the next explicit save can resume writes.
+      return true
+    }
+    if (raw === null) {
+      const kind = missing ? 'deleted' : 'unreadable'
+      if (b.external?.kind === kind) return false
+      b.external = missing ? { kind: 'deleted' } : { kind: 'unreadable' }
+    } else if (!b.composing && (!dirty(b) || normalized(raw) === b.text)) {
+      this.replaceBuffer(path, raw)
+      return true
+    } else {
+      if (b.external?.kind === 'changed' && b.external.raw === raw) return false
+      b.external = { kind: 'changed', raw }
+    }
+    this.cancelAutoSave(b)
+    b.saveError = tr(`external.${b.external.kind}`)
+    return true
+  }
+  keepLocal(b: Buffer) {
+    if (!this.tabs.includes(b) || !b.external || this.isSaving(b)) return
+    if (b.external.kind === 'changed') {
+      b.original = b.external.raw
+      b.saved = normalized(b.original)
+      b.external = undefined
+      b.manualSave = true
+      b.saveError = undefined
+      this.alert(tr('external.retained'))
+    } else if (b.external.kind === 'deleted') b.external.kept = true
+    this.notify()
+  }
+  async reloadDisk(b: Buffer) {
+    const external = b.external,
+      draft = b.text,
+      project = this.project
+    if (external?.kind !== 'changed' || this.isSaving(b) || b.composing) return
+    const raw = await project.read(b.path).catch(() => null)
+    if (project !== this.project || !this.tabs.includes(b)) return
+    if (
+      b.external !== external ||
+      draft !== b.text ||
+      b.composing ||
+      this.isSaving(b) ||
+      raw !== external.raw
+    ) {
+      this.alert(tr('external.stale'))
+      return this.checkDisk(b.path)
+    }
+    this.replaceBuffer(b.path, raw)
+    this.invalidateResults()
+    this.inspect(0)
+    this.notify()
+  }
+  async restoreFile(b: Buffer) {
+    if (!this.tabs.includes(b) || this.isSaving(b) || b.composing || b.external?.kind !== 'deleted')
+      return
+    const task = this.writeSnapshot(b, false, true, true).finally(() => {
+      this.saving.delete(b)
+      this.notify()
+    })
+    this.saving.set(b, task)
+    this.notify()
+    await task
+    if (this.tabs.includes(b)) await this.checkDisk(b.path)
+  }
+  private mapPositions(path: string, before: string, after: string, b?: Buffer) {
+    if (before === after) return
+    if (!b && !this.bookmarks.some((m) => m.path === path) && !this.history.contains(path)) return
+    const { changes, doc } = mapDocument(this.panes, b, before, after)
+    this.history.remap(path, changes)
+    this.moveBookmarks(path, doc, changes)
+    if (this.target?.path === path) {
+      this.target = {
+        path,
+        from: changes.mapPos(Math.min(before.length, this.target.from), 1),
+        to: changes.mapPos(Math.min(before.length, this.target.to), 1),
+      }
+    }
+    if (b === this.active) this.updateCursor()
   }
   async create(path: string, folder: boolean) {
     if (
@@ -520,7 +801,9 @@ export class Workbench {
     if (folder) await project.mkdir(path)
     else await project.write(path, '')
     if (project !== this.project) return
-    project.entries = [...project.entries, { path, folder, size: 0 }]
+    if (!project.entries.some((e) => e.path === path))
+      project.entries = [...project.entries, { path, folder, size: 0 }]
+    this.invalidateResults()
     if (!folder) this.registry.scan(project.entries, this.disabledPlugins)
     this.maven?.saved(path)
     this.go?.saved(path)
@@ -568,6 +851,7 @@ export class Workbench {
     if (record) this.history.record(this.location())
     this.leave()
     this.current = group
+    if (group.active && !group.active.library) void this.checkDisk(group.active.path)
     this.updateCursor()
     this.inspect(40)
     this.notify()
@@ -626,7 +910,14 @@ export class Workbench {
       this.notify()
     }
   }
-  async open(path: string, target?: Place, record = true, requested?: Pane) {
+  async open(
+    path: string,
+    destination?: (Place & { hash?: string }) | { fragment: string; origin?: Place },
+    record = true,
+    requested?: Pane,
+  ) {
+    const link = destination && 'fragment' in destination ? destination : undefined
+    let target = destination && 'from' in destination ? destination : undefined
     this.dismissCandidates()
     const seq = ++this.navigating
     try {
@@ -670,8 +961,40 @@ export class Workbench {
         buffer = this.libraries.get(path)
       }
       if (!buffer && (isScriptLibrary(path) || path.includes(':/'))) throw Error(tr('file.missing'))
+      const existing = !!buffer
+      const snapshot = this.documents.get(path)
       if (!buffer) buffer = await this.read(path)
       if (seq !== this.navigating) return
+      if (link) {
+        // Resolve against the buffer we will actually show, including unsaved edits.
+        const { text } = buffer
+        this.client.update(path, text)
+        target = await this.client.ask('anchor', path, 0, link.fragment)
+        if (seq !== this.navigating || buffer.text !== text || buffer.path !== path) return
+        if (!target) return this.alert(tr('reading.missingLink'))
+      } else if (target?.hash) {
+        const text = buffer.text
+        const disk = existing && !dirty(buffer) ? normalized(await this.project.read(path)) : text
+        const hash = await fingerprint(text)
+        if (seq !== this.navigating) return
+        if (hash !== target.hash || text !== buffer.text || disk !== text || buffer.path !== path) {
+          void this.checkDisk(path)
+          this.invalidateResults()
+          this.alert(tr('search.stale'))
+          return
+        }
+      } else if (
+        target &&
+        !existing &&
+        snapshot !== undefined &&
+        snapshot !== buffer.text &&
+        !buffer.library
+      ) {
+        this.addDocument(path, buffer.text)
+        this.invalidateResults()
+        this.alert(tr('external.stale'))
+        return
+      }
       const groups = this.panes
       const group =
         requested ??
@@ -681,7 +1004,7 @@ export class Workbench {
           : (groups.find((g) => g.tabs.includes(buffer)) ?? this.current))
       if (!groups.includes(group)) return
       const same = group === this.current && this.active === buffer
-      if (record && (!same || target)) this.history.record(this.location())
+      if (record && (!same || target)) this.history.record(link?.origin ?? this.location())
       if (!same) this.leave()
       if (!this.tabs.includes(buffer)) this.tabs.push(buffer)
       if (!group.tabs.includes(buffer)) group.tabs.push(buffer)
@@ -700,7 +1023,14 @@ export class Workbench {
       }
       this.inspect(40)
       this.notify()
+      if (existing && !buffer.library && !target?.hash) void this.checkDisk(path)
     } catch (e) {
+      if (seq !== this.navigating) return
+      if (target?.hash) {
+        this.invalidateResults()
+        this.alert(tr('search.stale'))
+        return
+      }
       this.alert(e)
     }
   }
@@ -749,12 +1079,18 @@ export class Workbench {
     for (const b of removing) {
       this.cancelAutoSave(b)
       this.tabs = this.tabs.filter((t) => t !== b)
-      if (!b.library) this.addDocument(b.path, b.saved)
+      if (!b.library) {
+        if (dirty(b)) this.invalidateResults()
+        if (b.external?.kind === 'changed') this.addDocument(b.path, normalized(b.external.raw))
+        else if (b.external) this.forget([b.path])
+        else this.addDocument(b.path, b.saved)
+      }
     }
     this.layout = prune(this.layout) ?? pane()
     if (!this.panes.includes(this.current)) this.current = this.panes[0]
     if (!this.tabs.length) this.results = null
     if (switching) {
+      if (this.active && !this.active.library) void this.checkDisk(this.active.path)
       if (this.current !== group) {
         this.updateCursor()
         this.editor?.focus()
@@ -831,7 +1167,15 @@ export class Workbench {
   }
   private scheduleAutoSave(b: Buffer) {
     this.cancelAutoSave(b)
-    if (!this.canAutoSave || b.composing || b.saveError || !this.needsSave(b)) return
+    if (
+      !this.canAutoSave ||
+      b.manualSave ||
+      b.external ||
+      b.composing ||
+      b.saveError ||
+      !this.needsSave(b)
+    )
+      return
     this.scheduled.set(
       b,
       window.setTimeout(() => void this.save(b, true), AUTO_SAVE_DELAY),
@@ -840,6 +1184,7 @@ export class Workbench {
   composition(b: Buffer, composing: boolean) {
     b.composing = composing
     this.scheduleAutoSave(b)
+    if (!composing && b.external) void this.checkDisk(b.path)
   }
   async flushAutoSave(buffers: Buffer[] = this.tabs) {
     await Promise.all(
@@ -848,7 +1193,14 @@ export class Workbench {
           const pending = this.saving.get(b)
           if (pending) {
             if (!(await pending)) return
-          } else if (!this.canAutoSave || b.saveError || !(await this.save(b, true))) return
+          } else if (
+            !this.canAutoSave ||
+            b.external ||
+            b.manualSave ||
+            b.saveError ||
+            !(await this.save(b, true))
+          )
+            return
         }
       }),
     )
@@ -860,6 +1212,19 @@ export class Workbench {
     const pending = this.saving.get(buffer)
     if (pending) {
       if (!(await pending)) return false
+      return this.save(buffer, silent, formatted)
+    }
+    if (buffer.external) {
+      if (!silent) {
+        buffer.saveError = undefined
+        this.notify()
+        await this.checkDisk(buffer.path)
+        if (buffer.external) buffer.saveError = tr(`external.${buffer.external.kind}`)
+      }
+      if (!this.tabs.includes(buffer) || buffer.external) {
+        if (!silent && buffer.external) this.alert(tr(`external.${buffer.external.kind}`))
+        return false
+      }
       return this.save(buffer, silent, formatted)
     }
     if (!dirty(buffer)) return true
@@ -911,7 +1276,12 @@ export class Workbench {
       this.changed(buffer, applyEdits(original, changes))
     }
   }
-  private async writeSnapshot(buffer: Buffer, silent: boolean, formatted: boolean): Promise<boolean> {
+  private async writeSnapshot(
+    buffer: Buffer,
+    silent: boolean,
+    formatted: boolean,
+    recreate = false,
+  ): Promise<boolean> {
     const project = this.project
     if (this.python?.settings.format && !formatted && isPython(buffer.path)) {
       const original = buffer.text
@@ -936,8 +1306,11 @@ export class Workbench {
     const { text, path } = buffer
     const raw = encode(buffer)
     try {
+      if (this.isReadOnly(path)) throw Error(tr('file.readOnly'))
       if (new Blob([raw]).size > MAX_SIZE) throw Error(tr('file.tooLarge'))
-      await project.write(path, raw, buffer.original)
+      await project.write(path, raw, recreate ? undefined : buffer.original)
+      buffer.manualSave = false
+      buffer.external = undefined
       buffer.original = raw
       buffer.saved = text
       if (this.project === project) {
@@ -963,49 +1336,35 @@ export class Workbench {
       if (this.tabs.includes(buffer) && dirty(buffer)) {
         buffer.saveError = e instanceof Error ? e.message : String(e)
         this.alert(tr('file.saveFailed', { file: fileName(path), error: buffer.saveError }))
+        void this.checkDisk(path)
       }
       return false
     }
   }
   private async reloadPoms(project: Storage) {
-    const paths = new Set(this.maven?.poms)
-    const current = project.entries.filter((e) => !e.folder && isPom(e.path))
-    if (current.length !== paths.size || current.some((e) => !paths.has(e.path))) {
-      await this.refresh(true, 'maven')
-      return
-    }
-    for (const b of this.tabs) {
-      if (!paths.has(b.path) || this.needsSave(b)) continue
-      const raw = await project.read(b.path).catch(() => null)
-      if (project !== this.project) return
-      if (raw !== null && raw !== b.original && this.tabs.includes(b) && !this.needsSave(b)) {
-        this.replaceBuffer(b.path, raw)
-        this.inspect(0)
-        this.notify()
-      }
-    }
+    if (project === this.project) await this.refresh(true, 'maven')
   }
-
-  private replaceBuffer(path: string, raw: string | null) {
+  private replaceBuffer(path: string, raw: string) {
     const b = this.tabs.find((t) => t.path === path)
+    const text = normalized(raw)
     if (b) {
-      if (raw === null) {
-        for (const g of this.panes) if (g.tabs.includes(b)) this.closeTabs(g, [b])
-      } else {
-        b.original = raw
-        b.beforeFormat = undefined
-        b.saved = b.text = normalized(raw)
-        b.reload = (b.reload ?? 0) + 1
-        b.saveError = undefined
-        for (const g of this.panes) g.positions.delete(b)
-      }
+      this.mapPositions(path, b.text, text, b)
+      b.original = raw
+      b.saved = b.text = text
+      b.beforeFormat = b.external = b.saveError = undefined
+      b.manualSave = false
+      this.cancelAutoSave(b)
     }
-    this.history.forget(path)
-    if (raw === null) this.documents.delete(path)
-    else this.addDocument(path, normalized(raw))
+    if (text.length > 500000) this.client.forget([path])
+    this.addDocument(path, text)
   }
   async resolved(path: string, raw: string | null) {
-    this.replaceBuffer(path, raw)
+    // The merge command may finish after the user has edited the same tab.
+    const b = this.tabs.find((t) => t.path === path)
+    if (!b || !this.needsSave(b)) {
+      if (raw !== null) this.replaceBuffer(path, raw)
+      else if (b) for (const g of this.panes) if (g.tabs.includes(b)) this.closeTabs(g, [b])
+    }
     await this.refresh(true)
   }
   async saveAll() {
@@ -1014,16 +1373,18 @@ export class Workbench {
   }
   changed(b: Buffer, text: string) {
     if (b.library) return
-    this.associated = undefined
-    this.dismissCandidates()
+    this.invalidateResults()
     const before = dirty(b)
     b.text = text
-    if (!dirty(b)) b.saveError = undefined
+    if (!dirty(b)) {
+      b.saveError = undefined
+      b.manualSave = false
+    }
     this.scheduleAutoSave(b)
     this.scriptTypes.changed()
     this.documents.set(b.path, text)
     this.inspect()
-    if (before !== dirty(b)) this.notify()
+    if (before !== dirty(b) || this.panel === 'search' || this.resultsStale) this.notify()
   }
   sync() {
     const b = this.active
@@ -1254,6 +1615,7 @@ export class Workbench {
     const list = this.candidates
     if (!list) return
     this.candidates = undefined
+    this.resultsStale = false
     this.matches = list.hits
     this.matchName = list.name
     this.showResults(list.kind)
@@ -1263,16 +1625,20 @@ export class Workbench {
     const view = this.editor,
       b = this.active
     if (!view || !b) return
-    if (!this.pluginEnabled(b.path) || b.text.length > 500000) return this.alert(tr('language.off'))
+    if (!this.pluginEnabled(b.path)) return this.alert(tr('language.off'))
+    if (b.text.length > 500_000) return this.alert(tr('language.large'))
     this.dismissCandidates()
     this.sync()
     const seq = this.lookup
+    const revision = this.searchRevision
     try {
       if (isPython(b.path)) await this.python?.prepare()
       if (pluginFor(b.path)?.engine === 'typescript') await this.scriptTypes.load(b.path)
       if (seq !== this.lookup || b !== this.active) return
+      if (revision !== this.searchRevision) return this.alert(tr('external.stale'))
       const hits = await this.client.ask('related', b.path, pos, scope)
       if (seq !== this.lookup || b !== this.active) return
+      if (revision !== this.searchRevision) return this.alert(tr('external.stale'))
       if (!hits.length) return this.alert(tr('nav.noRelated'))
       const word = view.state.wordAt(pos)
       view.dispatch({
@@ -1308,7 +1674,7 @@ export class Workbench {
   }
   private async loadInput(path: string, client: LanguageClient) {
     const loaded = this.documents.get(path) ?? normalized(await this.project.read(path))
-    if (client !== this.client) return
+    if (client !== this.client || (!this.registry.paths.has(path) && !this.documents.has(path))) return
     const snapshot = this.documents.get(path) ?? loaded
     if (!this.documents.has(path)) this.addDocument(path, snapshot)
     client.update(path, snapshot)
@@ -1322,7 +1688,12 @@ export class Workbench {
     await this.scriptTypes.load(path)
     if (client === this.client) this.notify()
   }
-  async navigate(pos: number, explicitReferences = false, implementation = false) {
+  async navigate(
+    pos: number,
+    explicitReferences = false,
+    implementation = false,
+    retry = true,
+  ): Promise<void> {
     this.dismissCandidates()
     const b = this.active
     if (!b) return
@@ -1331,14 +1702,16 @@ export class Workbench {
       this.alert(tr('plugin.off', { name: pluginFor(b.path)!.id }))
       return
     }
-    if (b.text.length > 500000 && !pluginFor(b.path)) {
+    if (this.analysisPaused) {
       this.alert(tr('language.large'))
       return
     }
     if (b.text.length > 500000) this.client.update(b.path, b.text)
     const request = this.lookup
+    const revision = this.searchRevision
+    const { path, text } = b
     const word = this.editor?.state.wordAt(pos)
-    const stale = () => this.lookup !== request || b !== this.active
+    const stale = () => this.lookup !== request || b !== this.active || revision !== this.searchRevision
     this.sync()
     try {
       let refs = explicitReferences
@@ -1435,6 +1808,12 @@ export class Workbench {
       this.notify()
     } catch (e) {
       if (!stale()) this.alert(e)
+    } finally {
+      if (request === this.lookup && b === this.active && revision !== this.searchRevision) {
+        if (retry && b.path === path && b.text === text)
+          await this.navigate(pos, explicitReferences, implementation, false)
+        else this.alert(tr('external.stale'))
+      }
     }
   }
   moveBookmarks(path: string, doc: Text, changes: ChangeSet) {

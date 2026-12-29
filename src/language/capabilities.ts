@@ -65,13 +65,13 @@ register(['PHP'], /^composer\.(?:json|lock)$/, 'php', 'phpactor')
 register(['Ruby'], /^(?:Gemfile(?:\.lock)?|.*\.gemspec)$/, 'ruby', 'ruby-lsp')
 register(['Lua'], /^(?:\.luarc\.jsonc?|.*\.rockspec)$/, 'lua', 'lua-language-server')
 register(['Shell'], /^(?:\.bashrc|\.profile|\.zshrc)$/, 'bash', 'bash-language-server')
+export const isDataLanguage = (id: string) => ['JSON', 'YAML', 'XML', 'SQL', 'MySQL'].includes(id)
 export function profile(id: string): Profile {
-  const validator = ['JSON', 'YAML', 'XML', 'SQL', 'MySQL'].includes(id)
   return (
     profiles[id] ?? {
       group: id,
       markers: /^(?!)$/,
-      capabilities: validator ? [...links, 'diagnostics'] : links,
+      capabilities: isDataLanguage(id) ? [...links, 'diagnostics'] : links,
     }
   )
 }

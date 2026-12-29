@@ -91,3 +91,30 @@
 .md-toolbar button:nth-child(4) {
   margin-left: 5px;
 }
+
+.external-icon {
+  color: var(--orange);
+}
+.external-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--title);
+  background: color-mix(in srgb, var(--orange) 13%, var(--editor));
+  border-bottom: 1px solid var(--border);
+}
+.external-notice span {
+  flex: 1 1 160px;
+}
+.external-notice button {
+  color: var(--title);
+  padding: 4px 7px;
+  background: var(--hover);
+}
+.external-review .dialog footer {
+  padding: 10px 14px;
+  margin-top: 0;
+}

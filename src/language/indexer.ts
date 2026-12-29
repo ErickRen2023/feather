@@ -5,6 +5,7 @@ import { javaIssue } from './javaIssues'
 import {
   family,
   fileName,
+  localCandidate,
   parent,
   type LocalProblem,
   type Location,
@@ -425,7 +426,8 @@ export class ProjectIndex {
   *related(path: string) {
     yield this.get(path)
     for (const file of this.contents.keys())
-      if (file !== path && family(file) === family(path)) yield this.get(file)
+      if (file !== path && localCandidate(path, file) && family(file) === family(path))
+        yield this.get(file)
   }
   token(path: string, pos: number) {
     return this.get(path).tokens.find((t) => t.from <= pos && pos <= t.to)
@@ -598,7 +600,7 @@ export class ProjectIndex {
     const scope = defs.length === 1 && !defs[0].owner ? defs[0].scope : undefined
     for (const file of this.contents.keys()) {
       if ((localOnly || scope) && file !== path) continue
-      if (family(file) !== family(path)) continue
+      if (!localCandidate(path, file) || family(file) !== family(path)) continue
       for (const t of this.get(file).tokens)
         if (t.name === token.name && !t.declaration) {
           if (scope && (t.from < scope[0] || t.to > scope[1])) continue

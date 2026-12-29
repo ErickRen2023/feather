@@ -241,6 +241,9 @@ export class NativeProject {
   open(path: string) {
     return this.call<string>('open', { path })
   }
+  invalidate(changes: Record<string, number>) {
+    if (this.trusted && !this.disposed) void this.call('changes', { changes }).catch(() => {})
+  }
   children(path: string) {
     return this.call<NativeEntry[]>('children', { path })
   }
@@ -344,6 +347,13 @@ export class NativeProject {
 export class NativeServices {
   private sessions = new Map<string, NativeProject>()
   constructor(private wb: Workbench) {}
+  invalidate(paths: Set<string>, old: Map<string, unknown>, removed: Set<string>) {
+    if (!paths.size || !this.sessions.size) return
+    const changes = Object.fromEntries(
+      Array.from(paths, (path) => [path, removed.has(path) ? 3 : old.has(path) ? 2 : 1]),
+    )
+    for (const session of this.sessions.values()) session.invalidate(changes)
+  }
   owner(path: string, discover = false): NativeProject | undefined {
     if (!path || this.wb.project.nativeId === undefined || this.wb.project.single) return
     if (path.startsWith('external:/')) {

@@ -48,6 +48,7 @@ async function checkPython(path: string) {
 let scripts: ScriptService | undefined
 let loading: Promise<ScriptService> | undefined
 async function answer({ action, path, pos, query }: Request): Promise<RequestMap[keyof RequestMap]> {
+  if (action === 'anchor') return index.links.anchor(path, query ?? '')[0]
   if (action === 'symbols') {
     const external = (p: string) => p.includes(':/') || p.split('/').includes('node_modules')
     const paths = [...index.contents.keys()]
@@ -219,6 +220,8 @@ self.onmessage = ({
   data: Request | Change | { environment: PythonEnvironment } | { forget: string[] }
 }) => {
   if ('forget' in data) {
+    if (data.forget.some((p) => family(p) === 'py' || /(pyproject\.toml|pyrightconfig\.json)$/.test(p)))
+      resetPython()
     for (const path of data.forget) {
       index.contents.delete(path)
       index.files.delete(path)

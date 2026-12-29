@@ -1,0 +1,1477 @@
+{
+  "baseline": "72b73a25ee824a1a2a714bda83817e1f36acae01",
+  "date": "2026-12-27",
+  "machine": "Apple M5 Pro, 24 GiB, macOS 26.6.2",
+  "command": "node scripts/reliability-benchmark.mjs <preview-url>",
+  "configuration": "Vite production, Chromium, Rust debug desktop_bridge",
+  "order": [
+    "before",
+    "after",
+    "after",
+    "before",
+    "before",
+    "after"
+  ],
+  "units": {
+    "time": "ms",
+    "rssAndHeap": "KiB",
+    "idleCpu": "native CPU time over idleMs",
+    "lag": "null when the editor did not show the change after refresh and 1500 ms of observation"
+  },
+  "before": [
+    [
+      {
+        "n": 800,
+        "old": true,
+        "boot": 121,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 8,
+            "input": 8,
+            "longestFrame": 8,
+            "elapsed": 8,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 10,
+            "heapKiB": 11598,
+            "nativeCpu": 0,
+            "peakKiB": 7776
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 10,
+            "input": 10,
+            "longestFrame": 10,
+            "elapsed": 10,
+            "count": 150,
+            "scrollP95": 18,
+            "mainThreadMs": 5,
+            "heapKiB": 13137,
+            "nativeCpu": 0,
+            "peakKiB": 7776
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 7,
+            "longestFrame": 7,
+            "elapsed": 7,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 2,
+            "heapKiB": 13914,
+            "nativeCpu": 0,
+            "peakKiB": 7776
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          26,
+          30
+        ],
+        "single": {
+          "write": 0,
+          "lag": null
+        },
+        "bulk": {
+          "write": 30,
+          "lag": null
+        }
+      },
+      {
+        "n": 801,
+        "old": true,
+        "boot": 85,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 23,
+            "input": 23,
+            "longestFrame": 23,
+            "elapsed": 23,
+            "count": 150,
+            "scrollP95": 18,
+            "mainThreadMs": 25,
+            "heapKiB": 12912,
+            "nativeCpu": 0,
+            "peakKiB": 7760
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 17,
+            "input": 17,
+            "longestFrame": 17,
+            "elapsed": 17,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 8,
+            "heapKiB": 14469,
+            "nativeCpu": 0,
+            "peakKiB": 7760
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 2,
+            "elapsed": 2,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 3,
+            "heapKiB": 11743,
+            "nativeCpu": 0,
+            "peakKiB": 7760
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          24,
+          28
+        ],
+        "single": {
+          "write": 0,
+          "lag": null
+        },
+        "bulk": {
+          "write": 32,
+          "lag": null
+        }
+      },
+      {
+        "n": 5000,
+        "old": true,
+        "boot": 139,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 12,
+            "input": 12,
+            "longestFrame": 12,
+            "elapsed": 12,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 9,
+            "heapKiB": 12989,
+            "nativeCpu": 0,
+            "peakKiB": 14032
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 5,
+            "input": 5,
+            "longestFrame": 5,
+            "elapsed": 5,
+            "count": 150,
+            "scrollP95": 18,
+            "mainThreadMs": 7,
+            "heapKiB": 14530,
+            "nativeCpu": 0,
+            "peakKiB": 14032
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 2,
+            "elapsed": 2,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 3,
+            "heapKiB": 15333,
+            "nativeCpu": 0,
+            "peakKiB": 14032
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          25,
+          29
+        ],
+        "single": {
+          "write": 0,
+          "lag": null
+        },
+        "bulk": {
+          "write": 30,
+          "lag": null
+        }
+      },
+      {
+        "n": 30001,
+        "old": true,
+        "boot": 462,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 6,
+            "input": 6,
+            "longestFrame": 6,
+            "elapsed": 6,
+            "count": 150,
+            "scrollP95": 18,
+            "mainThreadMs": 23,
+            "heapKiB": 23565,
+            "nativeCpu": 0,
+            "peakKiB": 52608
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 6,
+            "input": 6,
+            "longestFrame": 6,
+            "elapsed": 6,
+            "count": 150,
+            "scrollP95": 18,
+            "mainThreadMs": 7,
+            "heapKiB": 25047,
+            "nativeCpu": 0,
+            "peakKiB": 52608
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 2,
+            "elapsed": 2,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 3,
+            "heapKiB": 25839,
+            "nativeCpu": 0,
+            "peakKiB": 52608
+          }
+        ],
+        "idleMs": 10000,
+        "idleCpu": 70,
+        "definition": [
+          24,
+          29
+        ],
+        "single": {
+          "write": 0,
+          "lag": null
+        },
+        "bulk": {
+          "write": 32,
+          "lag": null
+        }
+      }
+    ],
+    [
+      {
+        "n": 800,
+        "old": true,
+        "boot": 92,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 15,
+            "input": 15,
+            "longestFrame": 15,
+            "elapsed": 15,
+            "count": 150,
+            "scrollP95": 18,
+            "mainThreadMs": 8,
+            "heapKiB": 11544,
+            "nativeCpu": 0,
+            "peakKiB": 7776
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 16,
+            "input": 16,
+            "longestFrame": 16,
+            "elapsed": 16,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 8,
+            "heapKiB": 13084,
+            "nativeCpu": 0,
+            "peakKiB": 7776
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 2,
+            "elapsed": 2,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 3,
+            "heapKiB": 13861,
+            "nativeCpu": 0,
+            "peakKiB": 7776
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          27,
+          28
+        ],
+        "single": {
+          "write": 0,
+          "lag": null
+        },
+        "bulk": {
+          "write": 29,
+          "lag": null
+        }
+      },
+      {
+        "n": 801,
+        "old": true,
+        "boot": 84,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 6,
+            "input": 6,
+            "longestFrame": 6,
+            "elapsed": 6,
+            "count": 150,
+            "scrollP95": 18,
+            "mainThreadMs": 24,
+            "heapKiB": 12945,
+            "nativeCpu": 0,
+            "peakKiB": 7792
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 17,
+            "input": 17,
+            "longestFrame": 17,
+            "elapsed": 17,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 7,
+            "heapKiB": 14502,
+            "nativeCpu": 0,
+            "peakKiB": 7792
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 2,
+            "elapsed": 2,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 3,
+            "heapKiB": 11743,
+            "nativeCpu": 0,
+            "peakKiB": 7792
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          26,
+          29
+        ],
+        "single": {
+          "write": 0,
+          "lag": null
+        },
+        "bulk": {
+          "write": 26,
+          "lag": null
+        }
+      },
+      {
+        "n": 5000,
+        "old": true,
+        "boot": 143,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 16,
+            "input": 16,
+            "longestFrame": 16,
+            "elapsed": 16,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 9,
+            "heapKiB": 13085,
+            "nativeCpu": 0,
+            "peakKiB": 14048
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 6,
+            "input": 6,
+            "longestFrame": 6,
+            "elapsed": 6,
+            "count": 150,
+            "scrollP95": 18,
+            "mainThreadMs": 8,
+            "heapKiB": 14552,
+            "nativeCpu": 0,
+            "peakKiB": 14048
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 2,
+            "elapsed": 2,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 3,
+            "heapKiB": 15353,
+            "nativeCpu": 0,
+            "peakKiB": 14048
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          28,
+          29
+        ],
+        "single": {
+          "write": 0,
+          "lag": null
+        },
+        "bulk": {
+          "write": 29,
+          "lag": null
+        }
+      },
+      {
+        "n": 30001,
+        "old": true,
+        "boot": 451,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 16,
+            "input": 16,
+            "longestFrame": 16,
+            "elapsed": 16,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 8,
+            "heapKiB": 23658,
+            "nativeCpu": 0,
+            "peakKiB": 52624
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 16,
+            "input": 16,
+            "longestFrame": 16,
+            "elapsed": 16,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 8,
+            "heapKiB": 25118,
+            "nativeCpu": 0,
+            "peakKiB": 52624
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 2,
+            "elapsed": 2,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 3,
+            "heapKiB": 25894,
+            "nativeCpu": 0,
+            "peakKiB": 52624
+          }
+        ],
+        "idleMs": 10000,
+        "idleCpu": 70,
+        "definition": [
+          27,
+          28
+        ],
+        "single": {
+          "write": 0,
+          "lag": null
+        },
+        "bulk": {
+          "write": 31,
+          "lag": null
+        }
+      }
+    ],
+    [
+      {
+        "n": 800,
+        "old": true,
+        "boot": 89,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 13,
+            "input": 13,
+            "longestFrame": 13,
+            "elapsed": 13,
+            "count": 150,
+            "scrollP95": 18,
+            "mainThreadMs": 8,
+            "heapKiB": 11539,
+            "nativeCpu": 0,
+            "peakKiB": 7872
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 15,
+            "input": 15,
+            "longestFrame": 15,
+            "elapsed": 15,
+            "count": 150,
+            "scrollP95": 18,
+            "mainThreadMs": 8,
+            "heapKiB": 13095,
+            "nativeCpu": 0,
+            "peakKiB": 7872
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 3,
+            "longestFrame": 3,
+            "elapsed": 3,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 3,
+            "heapKiB": 13872,
+            "nativeCpu": 0,
+            "peakKiB": 7872
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          26,
+          30
+        ],
+        "single": {
+          "write": 0,
+          "lag": null
+        },
+        "bulk": {
+          "write": 26,
+          "lag": null
+        }
+      },
+      {
+        "n": 801,
+        "old": true,
+        "boot": 80,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 14,
+            "input": 14,
+            "longestFrame": 14,
+            "elapsed": 14,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 8,
+            "heapKiB": 13421,
+            "nativeCpu": 0,
+            "peakKiB": 7744
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 5,
+            "input": 5,
+            "longestFrame": 5,
+            "elapsed": 5,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 7,
+            "heapKiB": 11942,
+            "nativeCpu": 0,
+            "peakKiB": 7744
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 2,
+            "elapsed": 2,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 3,
+            "heapKiB": 12745,
+            "nativeCpu": 0,
+            "peakKiB": 7744
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          27,
+          30
+        ],
+        "single": {
+          "write": 0,
+          "lag": null
+        },
+        "bulk": {
+          "write": 28,
+          "lag": null
+        }
+      },
+      {
+        "n": 5000,
+        "old": true,
+        "boot": 150,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 14,
+            "input": 14,
+            "longestFrame": 14,
+            "elapsed": 14,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 8,
+            "heapKiB": 13109,
+            "nativeCpu": 0,
+            "peakKiB": 14080
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 6,
+            "input": 6,
+            "longestFrame": 6,
+            "elapsed": 6,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 6,
+            "heapKiB": 14560,
+            "nativeCpu": 0,
+            "peakKiB": 14080
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 2,
+            "elapsed": 2,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 2,
+            "heapKiB": 15361,
+            "nativeCpu": 0,
+            "peakKiB": 14080
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          26,
+          30
+        ],
+        "single": {
+          "write": 0,
+          "lag": null
+        },
+        "bulk": {
+          "write": 32,
+          "lag": null
+        }
+      },
+      {
+        "n": 30001,
+        "old": true,
+        "boot": 449,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 13,
+            "input": 13,
+            "longestFrame": 13,
+            "elapsed": 13,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 29,
+            "heapKiB": 23695,
+            "nativeCpu": 0,
+            "peakKiB": 52656
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 7,
+            "input": 7,
+            "longestFrame": 7,
+            "elapsed": 7,
+            "count": 150,
+            "scrollP95": 17,
+            "mainThreadMs": 8,
+            "heapKiB": 25139,
+            "nativeCpu": 0,
+            "peakKiB": 52656
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 1,
+            "longestFrame": 1,
+            "elapsed": 1,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 2,
+            "heapKiB": 25914,
+            "nativeCpu": 0,
+            "peakKiB": 52656
+          }
+        ],
+        "idleMs": 10000,
+        "idleCpu": 70,
+        "definition": [
+          25,
+          32
+        ],
+        "single": {
+          "write": 1,
+          "lag": null
+        },
+        "bulk": {
+          "write": 34,
+          "lag": null
+        }
+      }
+    ]
+  ],
+  "after": [
+    [
+      {
+        "n": 800,
+        "old": false,
+        "boot": 94,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 131,
+            "input": 13,
+            "longestFrame": 19,
+            "elapsed": 148,
+            "count": 800,
+            "scrollP95": 18,
+            "mainThreadMs": 16,
+            "heapKiB": 12228,
+            "nativeCpu": 30,
+            "peakKiB": 15504
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 152,
+            "input": 2,
+            "longestFrame": 19,
+            "elapsed": 152,
+            "count": 10000,
+            "scrollP95": 18,
+            "mainThreadMs": 9,
+            "heapKiB": 14237,
+            "nativeCpu": 30,
+            "peakKiB": 16064
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 17,
+            "elapsed": 152,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 6,
+            "heapKiB": 12464,
+            "nativeCpu": 30,
+            "peakKiB": 16096
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          25,
+          29
+        ],
+        "single": {
+          "write": 0,
+          "lag": 140
+        },
+        "bulk": {
+          "write": 19,
+          "lag": 92
+        }
+      },
+      {
+        "n": 801,
+        "old": false,
+        "boot": 87,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 131,
+            "input": 14,
+            "longestFrame": 19,
+            "elapsed": 150,
+            "count": 801,
+            "scrollP95": 18,
+            "mainThreadMs": 17,
+            "heapKiB": 13324,
+            "nativeCpu": 30,
+            "peakKiB": 15632
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 151,
+            "input": 16,
+            "longestFrame": 19,
+            "elapsed": 166,
+            "count": 10000,
+            "scrollP95": 17,
+            "mainThreadMs": 11,
+            "heapKiB": 12670,
+            "nativeCpu": 40,
+            "peakKiB": 16144
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 18,
+            "elapsed": 152,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 5,
+            "heapKiB": 13457,
+            "nativeCpu": 20,
+            "peakKiB": 16240
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          23,
+          30
+        ],
+        "single": {
+          "write": 0,
+          "lag": 136
+        },
+        "bulk": {
+          "write": 19,
+          "lag": 94
+        }
+      },
+      {
+        "n": 5000,
+        "old": false,
+        "boot": 149,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 130,
+            "input": 12,
+            "longestFrame": 18,
+            "elapsed": 230,
+            "count": 5000,
+            "scrollP95": 17,
+            "mainThreadMs": 29,
+            "heapKiB": 17028,
+            "nativeCpu": 140,
+            "peakKiB": 22480
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 153,
+            "input": 1,
+            "longestFrame": 18,
+            "elapsed": 218,
+            "count": 10000,
+            "scrollP95": 18,
+            "mainThreadMs": 9,
+            "heapKiB": 18927,
+            "nativeCpu": 100,
+            "peakKiB": 23056
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 17,
+            "elapsed": 218,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 7,
+            "heapKiB": 19690,
+            "nativeCpu": 100,
+            "peakKiB": 23104
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 10,
+        "definition": [
+          27,
+          30
+        ],
+        "single": {
+          "write": 0,
+          "lag": 137
+        },
+        "bulk": {
+          "write": 20,
+          "lag": 92
+        }
+      },
+      {
+        "n": 30001,
+        "old": false,
+        "boot": 514,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 117,
+            "input": 16,
+            "longestFrame": 20,
+            "elapsed": 799,
+            "count": 30001,
+            "scrollP95": 17,
+            "mainThreadMs": 94,
+            "heapKiB": 31679,
+            "nativeCpu": 830,
+            "peakKiB": 64816
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 241,
+            "input": 6,
+            "longestFrame": 18,
+            "elapsed": 690,
+            "count": 10000,
+            "scrollP95": 17,
+            "mainThreadMs": 20,
+            "heapKiB": 33902,
+            "nativeCpu": 570,
+            "peakKiB": 64928
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 18,
+            "elapsed": 685,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 14,
+            "heapKiB": 34978,
+            "nativeCpu": 570,
+            "peakKiB": 65328
+          }
+        ],
+        "idleMs": 10000,
+        "idleCpu": 60,
+        "definition": [
+          25,
+          29
+        ],
+        "single": {
+          "write": 0,
+          "lag": 382
+        },
+        "bulk": {
+          "write": 22,
+          "lag": 96
+        }
+      }
+    ],
+    [
+      {
+        "n": 800,
+        "old": false,
+        "boot": 94,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 133,
+            "input": 15,
+            "longestFrame": 19,
+            "elapsed": 165,
+            "count": 800,
+            "scrollP95": 17,
+            "mainThreadMs": 19,
+            "heapKiB": 12445,
+            "nativeCpu": 40,
+            "peakKiB": 15472
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 149,
+            "input": 14,
+            "longestFrame": 18,
+            "elapsed": 164,
+            "count": 10000,
+            "scrollP95": 17,
+            "mainThreadMs": 9,
+            "heapKiB": 14382,
+            "nativeCpu": 30,
+            "peakKiB": 16048
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 1,
+            "longestFrame": 17,
+            "elapsed": 151,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 5,
+            "heapKiB": 12551,
+            "nativeCpu": 20,
+            "peakKiB": 16080
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          24,
+          29
+        ],
+        "single": {
+          "write": 0,
+          "lag": 143
+        },
+        "bulk": {
+          "write": 20,
+          "lag": 88
+        }
+      },
+      {
+        "n": 801,
+        "old": false,
+        "boot": 86,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 131,
+            "input": 14,
+            "longestFrame": 19,
+            "elapsed": 150,
+            "count": 801,
+            "scrollP95": 18,
+            "mainThreadMs": 16,
+            "heapKiB": 13566,
+            "nativeCpu": 30,
+            "peakKiB": 15632
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 148,
+            "input": 14,
+            "longestFrame": 18,
+            "elapsed": 164,
+            "count": 10000,
+            "scrollP95": 17,
+            "mainThreadMs": 10,
+            "heapKiB": 12754,
+            "nativeCpu": 40,
+            "peakKiB": 16160
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 18,
+            "elapsed": 151,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 5,
+            "heapKiB": 13532,
+            "nativeCpu": 20,
+            "peakKiB": 16224
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          24,
+          29
+        ],
+        "single": {
+          "write": 0,
+          "lag": 140
+        },
+        "bulk": {
+          "write": 20,
+          "lag": 91
+        }
+      },
+      {
+        "n": 5000,
+        "old": false,
+        "boot": 160,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 133,
+            "input": 15,
+            "longestFrame": 19,
+            "elapsed": 233,
+            "count": 5000,
+            "scrollP95": 18,
+            "mainThreadMs": 30,
+            "heapKiB": 16475,
+            "nativeCpu": 130,
+            "peakKiB": 22512
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 151,
+            "input": 16,
+            "longestFrame": 18,
+            "elapsed": 216,
+            "count": 10000,
+            "scrollP95": 17,
+            "mainThreadMs": 9,
+            "heapKiB": 18471,
+            "nativeCpu": 100,
+            "peakKiB": 22720
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 17,
+            "longestFrame": 18,
+            "elapsed": 217,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 7,
+            "heapKiB": 19239,
+            "nativeCpu": 100,
+            "peakKiB": 23120
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          25,
+          30
+        ],
+        "single": {
+          "write": 0,
+          "lag": 143
+        },
+        "bulk": {
+          "write": 19,
+          "lag": 87
+        }
+      },
+      {
+        "n": 30001,
+        "old": false,
+        "boot": 525,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 131,
+            "input": 15,
+            "longestFrame": 19,
+            "elapsed": 797,
+            "count": 30001,
+            "scrollP95": 17,
+            "mainThreadMs": 93,
+            "heapKiB": 32149,
+            "nativeCpu": 820,
+            "peakKiB": 64832
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 252,
+            "input": 1,
+            "longestFrame": 18,
+            "elapsed": 701,
+            "count": 10000,
+            "scrollP95": 17,
+            "mainThreadMs": 19,
+            "heapKiB": 34370,
+            "nativeCpu": 580,
+            "peakKiB": 65328
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 18,
+            "elapsed": 685,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 14,
+            "heapKiB": 35447,
+            "nativeCpu": 560,
+            "peakKiB": 65360
+          }
+        ],
+        "idleMs": 10000,
+        "idleCpu": 70,
+        "definition": [
+          24,
+          29
+        ],
+        "single": {
+          "write": 0,
+          "lag": 346
+        },
+        "bulk": {
+          "write": 21,
+          "lag": 100
+        }
+      }
+    ],
+    [
+      {
+        "n": 800,
+        "old": false,
+        "boot": 91,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 130,
+            "input": 13,
+            "longestFrame": 18,
+            "elapsed": 148,
+            "count": 800,
+            "scrollP95": 17,
+            "mainThreadMs": 15,
+            "heapKiB": 12891,
+            "nativeCpu": 30,
+            "peakKiB": 15584
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 151,
+            "input": 1,
+            "longestFrame": 18,
+            "elapsed": 167,
+            "count": 10000,
+            "scrollP95": 17,
+            "mainThreadMs": 8,
+            "heapKiB": 14819,
+            "nativeCpu": 40,
+            "peakKiB": 16128
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 3,
+            "longestFrame": 17,
+            "elapsed": 136,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 4,
+            "heapKiB": 13206,
+            "nativeCpu": 20,
+            "peakKiB": 16288
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          27,
+          30
+        ],
+        "single": {
+          "write": 0,
+          "lag": 152
+        },
+        "bulk": {
+          "write": 23,
+          "lag": 91
+        }
+      },
+      {
+        "n": 801,
+        "old": false,
+        "boot": 85,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 119,
+            "input": 3,
+            "longestFrame": 20,
+            "elapsed": 155,
+            "count": 801,
+            "scrollP95": 17,
+            "mainThreadMs": 31,
+            "heapKiB": 13573,
+            "nativeCpu": 30,
+            "peakKiB": 15456
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 149,
+            "input": 15,
+            "longestFrame": 18,
+            "elapsed": 165,
+            "count": 10000,
+            "scrollP95": 17,
+            "mainThreadMs": 9,
+            "heapKiB": 12757,
+            "nativeCpu": 40,
+            "peakKiB": 16144
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 3,
+            "longestFrame": 17,
+            "elapsed": 153,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 5,
+            "heapKiB": 13535,
+            "nativeCpu": 20,
+            "peakKiB": 16192
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 0,
+        "definition": [
+          27,
+          30
+        ],
+        "single": {
+          "write": 0,
+          "lag": 152
+        },
+        "bulk": {
+          "write": 24,
+          "lag": 91
+        }
+      },
+      {
+        "n": 5000,
+        "old": false,
+        "boot": 148,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 133,
+            "input": 16,
+            "longestFrame": 19,
+            "elapsed": 233,
+            "count": 5000,
+            "scrollP95": 17,
+            "mainThreadMs": 28,
+            "heapKiB": 16470,
+            "nativeCpu": 140,
+            "peakKiB": 22592
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 167,
+            "input": 16,
+            "longestFrame": 18,
+            "elapsed": 233,
+            "count": 10000,
+            "scrollP95": 17,
+            "mainThreadMs": 11,
+            "heapKiB": 18458,
+            "nativeCpu": 110,
+            "peakKiB": 23104
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 17,
+            "elapsed": 219,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 6,
+            "heapKiB": 19225,
+            "nativeCpu": 90,
+            "peakKiB": 23136
+          }
+        ],
+        "idleMs": 2000,
+        "idleCpu": 10,
+        "definition": [
+          24,
+          29
+        ],
+        "single": {
+          "write": 0,
+          "lag": 141
+        },
+        "bulk": {
+          "write": 20,
+          "lag": 90
+        }
+      },
+      {
+        "n": 30001,
+        "old": false,
+        "boot": 508,
+        "runs": [
+          {
+            "keyword": "FeatherNeedle",
+            "first": 128,
+            "input": 11,
+            "longestFrame": 20,
+            "elapsed": 794,
+            "count": 30001,
+            "scrollP95": 18,
+            "mainThreadMs": 92,
+            "heapKiB": 32150,
+            "nativeCpu": 830,
+            "peakKiB": 64768
+          },
+          {
+            "keyword": "DenseNeedle",
+            "first": 249,
+            "input": 15,
+            "longestFrame": 19,
+            "elapsed": 682,
+            "count": 10000,
+            "scrollP95": 18,
+            "mainThreadMs": 19,
+            "heapKiB": 34380,
+            "nativeCpu": 560,
+            "peakKiB": 65264
+          },
+          {
+            "keyword": "AbsentNeedle",
+            "first": null,
+            "input": 2,
+            "longestFrame": 19,
+            "elapsed": 685,
+            "count": 0,
+            "scrollP95": null,
+            "mainThreadMs": 14,
+            "heapKiB": 35457,
+            "nativeCpu": 560,
+            "peakKiB": 65280
+          }
+        ],
+        "idleMs": 10000,
+        "idleCpu": 60,
+        "definition": [
+          27,
+          31
+        ],
+        "single": {
+          "write": 0,
+          "lag": 226
+        },
+        "bulk": {
+          "write": 23,
+          "lag": 92
+        }
+      }
+    ]
+  ]
+}

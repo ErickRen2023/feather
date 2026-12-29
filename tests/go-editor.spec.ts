@@ -360,27 +360,32 @@ test('changing GOOS in settings updates the tree and navigation in both directio
   })
   try {
     await tree(page, 'main.go').click()
-    for (const os of ['linux', 'windows', 'darwin', 'linux']) {
-      await f.panel.getByRole('button', { name: 'Go 语言设置' }).click()
-      const dialog = page.locator('.go-settings')
-      await dialog.getByLabel('GOOS', { exact: true }).selectOption(os)
-      await dialog.getByLabel('CGO_ENABLED', { exact: true }).selectOption('0')
-      await dialog.getByRole('button', { name: '应用 Go 设置' }).click()
-      await expect(dialog).toContainText('已保存', { timeout: 60000 })
-      await page.keyboard.press('Escape')
-      for (const target of ['linux', 'windows', 'darwin']) {
-        await expect(page.locator('.tree-row').filter({ hasText: 'os_' + target + '.go' })).toHaveCSS(
-          'opacity',
-          os === target ? '1' : '0.5',
-        )
+    for (const cgo of ['', '0']) {
+      for (const os of ['linux', 'windows', 'darwin', 'linux']) {
+        await f.panel.getByRole('button', { name: 'Go 语言设置' }).click()
+        const dialog = page.locator('.go-settings')
+        await dialog.getByLabel('GOOS', { exact: true }).selectOption(os)
+        await dialog.getByLabel('CGO_ENABLED', { exact: true }).selectOption(cgo)
+        await dialog.getByRole('button', { name: '应用 Go 设置' }).click()
+        await expect(dialog).toContainText('已保存', { timeout: 60000 })
+        await page.keyboard.press('Escape')
+        for (const target of ['linux', 'windows', 'darwin']) {
+          const path = 'os_' + target + '.go'
+          const row = page.locator('.tree-row').filter({ hasText: path })
+          await expect(row).toHaveAttribute(
+            'title',
+            os === target ? path : path + ' · 当前 Go 构建条件已排除此文件',
+          )
+          await expect(row).toHaveCSS('opacity', os === target ? '1' : '0.5')
+        }
+        await code(page)
+          .getByText('platform', { exact: true })
+          .click({ modifiers: [mod] })
+        await expect(page.locator('.tab.active')).toContainText('os_' + os + '.go', { timeout: 20000 })
+        await goEvidence(page, 'U15-' + os + '-' + (cgo || 'default'))
+        await page.keyboard.press('Alt+ArrowLeft')
+        await expect(page.locator('.tab.active')).toContainText('main.go')
       }
-      await code(page)
-        .getByText('platform', { exact: true })
-        .click({ modifiers: [mod] })
-      await expect(page.locator('.tab.active')).toContainText('os_' + os + '.go', { timeout: 20000 })
-      await goEvidence(page, 'U15-' + os)
-      await page.keyboard.press('Alt+ArrowLeft')
-      await expect(page.locator('.tab.active')).toContainText('main.go')
     }
   } finally {
     await f.close()

@@ -3,7 +3,7 @@ import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef } from 'r
 import MarkdownIt from 'markdown-it'
 import { syncScroll } from '../editor/markdownScroll'
 import { normalize } from '../language/links/document'
-import { parent } from '../language/model'
+import { family, parent } from '../language/model'
 import type { Pane } from '../workspace/layout'
 import { MAX_SIZE } from '../workspace/storage'
 import type { Workbench } from '../workspace/workbench'
@@ -69,13 +69,13 @@ export default function MarkdownPreview({ group, wb, text, path, sync, previewOn
   }, [group, sync, html])
   const state = group.view?.state
   const targetLine =
-    previewOnly && state && !state.selection.main.empty
+    previewOnly && state && group.viewBuffer?.path === path
       ? state.doc.lineAt(state.selection.main.from).number
       : undefined
   useLayoutEffect(() => {
     if (!targetLine) return
     pane.current?.querySelector('[data-line="' + targetLine + '"]')?.scrollIntoView({ block: 'start' })
-  }, [targetLine])
+  }, [targetLine, html])
   const project = wb.project
   useEffect(() => {
     const read = project.readImage
@@ -118,21 +118,25 @@ export default function MarkdownPreview({ group, wb, text, path, sync, previewOn
         void result.then((url) => URL.revokeObjectURL(url)).catch(() => {})
     }
   }, [html, path, project])
-  function open(href: string) {
-    if (href.startsWith('#')) {
-      const anchor = decodeURIComponent(href.slice(1)).toLowerCase()
-      for (const heading of pane.current!.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
-        const id = heading.textContent?.trim().toLowerCase().replace(/\s+/g, '-')
-        if (anchor === id) {
-          heading.scrollIntoView({ block: 'start' })
-          return
-        }
-      }
-      return
-    }
+  function origin(link: HTMLAnchorElement, href: string) {
+    // Preview clicks don't move the editor caret. Back should still land at
+    // the clicked link, even when the caret was in a different paragraph.
+    const line = Number(link.closest<HTMLElement>('[data-line]')?.dataset.line)
+    const doc = group.view?.state.doc
+    if (!doc || !line || line > doc.lines || deferred !== text) return
+    const block = doc.line(line)
+    const from = block.from + Math.max(0, block.text.indexOf(href))
+    return { path, from, to: from, pane: group.id }
+  }
+  function open(link: HTMLAnchorElement) {
+    const href = link.dataset.link || ''
     const file = localFile(path, href)
-    if (file && wb.project.entries.some((e) => !e.folder && e.path === file)) {
-      void wb.open(file, undefined, true, group)
+    if (file && (file === path || wb.project.entries.some((e) => !e.folder && e.path === file))) {
+      const hash = href.indexOf('#')
+      const fragment = hash < 0 ? '' : decodeURIComponent(href.slice(hash + 1))
+      const target =
+        fragment && family(file) === 'md' ? { fragment, origin: origin(link, href) } : undefined
+      void wb.open(file, target, true, group)
       return
     }
     wb.alert(href)
@@ -149,7 +153,7 @@ export default function MarkdownPreview({ group, wb, text, path, sync, previewOn
         if (!link) return
         e.preventDefault()
         try {
-          open(link.dataset.link || '')
+          open(link)
         } catch {
           wb.alert(tr('markdown.link'))
         }

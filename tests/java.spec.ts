@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildBridge, connectDesktop } from './desktop'
@@ -53,6 +53,7 @@ test('browser catches issue #3 in the sample, clears the error on correction and
 
 test.describe('desktop Java', () => {
   let folder: string
+  let config: string
   test.beforeAll(buildBridge)
   test.beforeEach(async ({ page: p }) => {
     test.skip(
@@ -60,11 +61,13 @@ test.describe('desktop Java', () => {
       'A JDK is required for the desktop integration tests',
     )
     folder = mkdtempSync(join(tmpdir(), 'feather java-'))
-    await connectDesktop(p, folder)
+    config = mkdtempSync(join(tmpdir(), 'feather java settings-'))
+    await connectDesktop(p, folder, false, config)
   })
   test.afterEach(async ({ page: p }) => {
     await p.close()
     if (folder) rmSync(folder, { recursive: true, force: true })
+    if (config) rmSync(config, { recursive: true, force: true })
   })
   test('javac completes generic ArrayList members and hovers unsaved calls', async ({ page: p }) => {
     writeFileSync(join(folder, 'Main.java'), 'class Main {}')
@@ -240,7 +243,11 @@ test.describe('desktop Java', () => {
   })
 
   test('resolves a real local JAR with sources and a binary-only class', async ({ page: p }) => {
-    // An empty project cache requires the first-use CFR download before the binary opens.
+    // The normal downloader checks the pinned digest even for cached jars.
+    if (process.env.FEATHER_TEST_CFR) {
+      mkdirSync(join(config, 'tools'), { recursive: true })
+      copyFileSync(process.env.FEATHER_TEST_CFR, join(config, 'tools', 'cfr-0.152.jar'))
+    }
     test.setTimeout(90000)
     const bin = join(folder, 'classes'),
       libs = join(folder, 'libs')

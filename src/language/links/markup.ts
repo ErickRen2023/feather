@@ -314,26 +314,28 @@ function docker(d: Document) {
 export function readMarkup(d: Document) {
   switch (d.lang) {
     case 'md': {
-      const text = d.text.replace(
-        /(?:\x60{3}[\s\S]*?\x60{3}|~{3}[\s\S]*?~{3}|\x60[^\n\x60]*\x60)/g,
-        blank,
-      )
+      // Inline code contributes to a heading's visible text. Hide it only
+      // when looking for links, preserving the original editor offsets.
+      const text = d.text.replace(/(?:\x60{3}[\s\S]*?\x60{3}|~{3}[\s\S]*?~{3})/g, blank)
       const counts = new Map<string, number>()
       d.each(
         /^(?:#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$|([^\n]+)\n(?:=+|-+)[ \t]*$)/gm,
         (m, at) => {
           const i = m[1] ? 1 : 2
-          const id = slug(m[i]),
-            n = counts.get(id) ?? 0
+          const id = slug(m[i])
+          let n = counts.get(id) ?? 0
+          while (n && counts.has(id + '-' + n)) n++
+          const key = n ? id + '-' + n : id
           counts.set(id, n + 1)
-          d.add(at(i), m[i], 'heading', 'anchor:' + id + (n ? '-' + n : ''), true)
+          if (n) counts.set(key, 1)
+          d.add(at(i), m[i], 'heading', 'anchor:' + key, true)
         },
         text,
       )
       d.each(
         /(?:\]\(\s*|^\s*\[[^\]\n]+\]:\s*)<?([^>\n)]+?)>?(?:\s+["'][^"']*["'])?(?:\)|$)/gm,
         (m, at) => d.link(at(1), m[1]),
-        text,
+        text.replace(/\x60[^\n\x60]*\x60/g, blank),
       )
       break
     }
