@@ -19,6 +19,9 @@ regex = "1"
 shlex = "2"
 quick-xml = "0.42"
 url = "2"
+notify = "9"
+ignore = "0.4"
+globset = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

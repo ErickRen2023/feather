@@ -35,12 +35,19 @@ export class CaretHistory {
     if (next && current) this.push(forward ? this.past : this.future, current)
     return next
   }
+  contains(path: string) {
+    return [this.past, this.future, this.edits].some((stack) => stack.some((p) => p.path === path))
+  }
   forget(path: string) {
     this.past = this.past.filter((p) => p.path !== path)
     this.future = this.future.filter((p) => p.path !== path)
     this.edits = this.edits.filter((p) => p.path !== path)
   }
-  edited(path: string, changes: ChangeSet, doc: Text, next: Place) {
+  rename(path: string, next: string) {
+    for (const stack of [this.past, this.future, this.edits])
+      for (const p of stack) if (p.path === path) p.path = next
+  }
+  remap(path: string, changes: ChangeSet) {
     for (const stack of [this.past, this.future, this.edits]) {
       for (const p of stack) {
         if (p.path !== path) continue
@@ -48,6 +55,9 @@ export class CaretHistory {
         p.to = changes.mapPos(Math.min(changes.length, p.to), 1)
       }
     }
+  }
+  edited(path: string, changes: ChangeSet, doc: Text, next: Place) {
+    this.remap(path, changes)
     const old = this.edits.at(-1)
     if (old?.path === path && doc.lineAt(old.to).number === doc.lineAt(next.to).number) this.edits.pop()
     this.push(this.edits, next)

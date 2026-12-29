@@ -50,6 +50,7 @@ pub struct Request {
     operation: String,
     query: String,
     buffers: BTreeMap<String, String>,
+    changes: BTreeMap<String, u8>,
 }
 fn invalid() -> String {
     tr("file.invalidPath").into()
@@ -151,6 +152,32 @@ impl Session {
     fn run(&self, root: &Root, r: Request) -> Result<Value, String> {
         let model = &self.model;
         match r.kind.as_str() {
+            // Only inform an existing, trusted server. Disk changes must
+            // never start a language server or extend a module's grant.
+            "changes" => {
+                let mut guard = self.connection.lock().unwrap();
+                if let Some(conn) = guard.as_mut() {
+                    let mut changes = Vec::new();
+                    for (path, kind) in r.changes {
+                        let Ok(file) = root.resolve(&path) else {
+                            continue;
+                        };
+                        if !(1..=3).contains(&kind) || !file.starts_with(&model.directory) {
+                            continue;
+                        }
+                        let name = uri(&file)?;
+                        conn.published.remove(&name);
+                        changes.push(json!({"uri": name, "type": kind}));
+                    }
+                    if !changes.is_empty() {
+                        conn.notify(
+                            "workspace/didChangeWatchedFiles",
+                            json!({"changes": changes}),
+                        )?;
+                    }
+                }
+                return Ok(Value::Null);
+            }
             "open" => return Ok(json!(model.read(root, &r.path)?)),
             "children" => return model.children(&r.path),
             "query" => (),

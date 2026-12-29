@@ -7,6 +7,12 @@ import { pluginFor } from '../language/plugins'
 export function LanguageStatus({ wb, settings }: { wb: Workbench; settings: () => void }) {
   const b = wb.active
   if (!b || !wb.pluginEnabled(b.path)) return null
+  if (wb.analysisPaused)
+    return (
+      <span className="reading-status" title={tr('language.large')} data-reading="reading.paused">
+        {tr('reading.paused')}
+      </span>
+    )
   const service = wb.native.owner(b.path)
   const profile = pluginFor(b.path)?.profile
   const project = wb.registry.owner(b.path)

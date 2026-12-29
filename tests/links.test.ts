@@ -34,6 +34,26 @@ function lookup(files: Record<string, string>, entry: string, word: string) {
     .definitions(entry, files[entry].lastIndexOf(word) + 1)
     .map(({ path, from, to }) => [path, from, files[path].slice(from, to)])
 }
+it('keeps cached JAR and JDK sources out of fallback Java bindings', async () => {
+  await prepareParser('java')
+  const index = new ProjectIndex()
+  const peer = 'peer/src/Main.java'
+  const caller = 'import demo.Leaf;\nclass Main { int value = Leaf.read(); }'
+  const source = 'package demo;\npublic class Leaf { public static int read(){return 8;} }'
+  const call = caller.indexOf('read')
+  index.update(peer, caller)
+  expect(index.definitions(peer, call)).toEqual([])
+  for (const scheme of ['jar', 'jdk', 'api', 'decompiled']) {
+    const path = scheme + ':/app/demo/Leaf.java'
+    index.update(path, source)
+    expect(index.definitions(path, source.indexOf('read'))).toMatchObject([{ path }])
+    expect(index.definitions(peer, call)).toEqual([])
+    expect(index.links.definitions(peer, caller.lastIndexOf('Leaf'))).toEqual([])
+    expect(index.references(peer, call)).toEqual([])
+  }
+  index.update('peer/src/demo/Leaf.java', source)
+  expect(index.definitions(peer, call)).toMatchObject([{ path: 'peer/src/demo/Leaf.java' }])
+})
 it('resolves file links to their first position, denies escaped paths and skips dynamic shell paths', () => {
   for (const [name, call, word, target] of [
     ['Dockerfile', 'COPY ["read me.txt", "/app"]', 'read', 'read me.txt'],
@@ -81,6 +101,18 @@ it('resolves qualified SCSS variables, Docker environment, YAML and repeated Mar
   expect(lookup({ 'a.md': '[x](b.md#a-1)', 'b.md': '# A\n## A\n' }, 'a.md', 'a-1')).toEqual([
     ['b.md', 7, 'A'],
   ])
+})
+it('shares Markdown fragment offsets for inline code, escaped Unicode and existing suffixes', () => {
+  const index = new ProjectIndex()
+  const text = '# A-1\n# A\n~~~\n# A\n~~~\n## A\n\n# \x60你好\x60 API\n'
+  const link = '[jump](b.md#%E4%BD%A0%E5%A5%BD-api)'
+  index.update('b.md', text)
+  index.update('a.md', link)
+  expect(index.links.anchor('b.md', 'a-1')).toMatchObject([{ name: 'A-1' }])
+  expect(index.links.anchor('b.md', 'A-2')).toMatchObject([{ from: text.lastIndexOf(' A\n') + 1 }])
+  const target = index.links.anchor('b.md', '你好-api')
+  expect(target).toMatchObject([{ from: text.indexOf('\x60你好'), name: '\x60你好\x60 API' }])
+  expect(index.definitions('a.md', link.indexOf('b.md'))).toEqual(target)
 })
 it('returns interface implementations and ignores names in comments, strings and unrelated types', () => {
   for (const [name, decl, impl] of [

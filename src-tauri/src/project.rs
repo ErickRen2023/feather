@@ -1,3 +1,8 @@
+#[path = "project/search.rs"]
+pub mod search;
+#[path = "project/watch.rs"]
+pub mod watch;
+
 use crate::i18n::tr;
 use serde::Serialize;
 use std::{
@@ -58,13 +63,51 @@ pub struct Entry {
     path: String,
     folder: bool,
     size: u64,
-    #[serde(rename = "readOnly")]
+    #[serde(rename = "readOnly", skip_serializing_if = "std::ops::Not::not")]
     read_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stamp: Option<String>,
+}
+
+impl Entry {
+    fn new(path: String, folder: bool, meta: Option<&fs::Metadata>) -> Self {
+        // Never round nanoseconds or file IDs through a JavaScript number.
+        let nanos = |time: std::time::SystemTime| {
+            time.duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_nanos())
+        };
+        // The suffix is only needed when paths appear/disappear. Keep a
+        // single compact stamp on the wire for the initial project tree.
+        let stamp = meta.and_then(|m| {
+            let modified = nanos(m.modified().ok()?)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if let (1, Some(birth)) = (m.nlink(), m.created().ok().and_then(nanos)) {
+                    return Some(format!(
+                        "{modified:x}:{:x}-{:x}-{birth:x}",
+                        m.dev(),
+                        m.ino()
+                    ));
+                }
+            }
+            Some(format!("{modified:x}"))
+        });
+        Self {
+            path,
+            folder,
+            size: meta.map_or(0, fs::Metadata::len),
+            read_only: meta.is_some_and(|m| m.permissions().readonly()),
+            stamp,
+        }
+    }
 }
 
 fn message(e: io::Error) -> String {
     match e.kind() {
         io::ErrorKind::AlreadyExists => tr("file.existsAny").into(),
+        io::ErrorKind::NotFound => tr("file.missing").into(),
         io::ErrorKind::PermissionDenied => tr("file.denied").into(),
         _ => e.to_string(),
     }
@@ -109,12 +152,15 @@ impl Root {
         {
             return Err(tr("file.invalidPath").into());
         }
+        if self.path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+            return Err(tr("file.symlink").into());
+        }
         let mut path = self.path.clone();
         for part in relative.split('/') {
             let mut parts = Path::new(part).components();
             if !matches!(parts.next(), Some(Component::Normal(_)))
                 || parts.next().is_some()
-                || part == ".git"
+                || part.eq_ignore_ascii_case(".git")
                 || part.contains(':')
             {
                 return Err(tr("file.invalidPath").into());
@@ -182,9 +228,6 @@ impl Root {
                 _ => continue,
             };
             for child in children.flatten() {
-                if count >= MAX_ENTRIES {
-                    return Ok(true);
-                }
                 let Ok(meta) = child.file_type() else {
                     continue;
                 };
@@ -204,6 +247,10 @@ impl Root {
                 else {
                     continue;
                 };
+                // Only another listable entry proves that the tree is incomplete.
+                if count >= MAX_ENTRIES {
+                    return Ok(true);
+                }
                 count += 1;
                 visit(relative, meta.is_dir(), &child);
                 if meta.is_dir() && descend(&path) {
@@ -321,29 +368,45 @@ impl Root {
         Ok(poms)
     }
 
+    fn entry(&self, relative: &str) -> Result<Option<Entry>, String> {
+        let path = self.resolve(relative)?;
+        match path.symlink_metadata() {
+            Ok(m) if m.is_file() || m.is_dir() => Ok(Some(Entry::new(
+                relative.to_owned(),
+                m.is_dir(),
+                m.is_file().then_some(&m),
+            ))),
+            Ok(_) => Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(message(e)),
+        }
+    }
+
+    pub fn entries(&self, paths: Vec<String>) -> Result<Vec<Entry>, String> {
+        paths
+            .iter()
+            .filter_map(|p| self.entry(p).transpose())
+            .collect()
+    }
+
     pub fn list(&self) -> Result<Snapshot, String> {
         let mut entries = vec![];
         let mut truncated = false;
         let mut branch = None;
         if let Some(file) = &self.single {
-            let meta = self.resolve(file)?.metadata().map_err(message)?;
-            entries.push(Entry {
-                path: file.clone(),
-                folder: false,
-                size: meta.len(),
-                read_only: meta.permissions().readonly(),
-            });
+            if let Some(entry) = self.entry(file)? {
+                entries.push(entry);
+            }
         } else {
             truncated = self.walk_filtered(
                 |_| true,
                 |relative, folder, child| {
                     let meta = (!folder).then(|| child.metadata().ok()).flatten();
-                    entries.push(Entry {
-                        path: relative.replace('\\', "/"),
+                    entries.push(Entry::new(
+                        relative.replace('\\', "/"),
                         folder,
-                        size: meta.as_ref().map_or(0, fs::Metadata::len),
-                        read_only: meta.is_some_and(|m| m.permissions().readonly()),
-                    });
+                        meta.as_ref(),
+                    ));
                 },
             )?;
             let git = self.path.join(".git");
@@ -381,8 +444,12 @@ impl Root {
 
     fn read_bytes(&self, relative: &str) -> Result<Vec<u8>, String> {
         let path = self.resolve(relative)?;
-        if !path.is_file() {
+        let meta = path.metadata().map_err(message)?;
+        if !meta.is_file() {
             return Err(tr("file.missing").into());
+        }
+        if meta.len() > MAX_FILE {
+            return Err(tr("file.maxSize").into());
         }
         let mut bytes = Vec::new();
         fs::File::open(path)
@@ -463,12 +530,7 @@ impl Root {
     pub fn mkdir(&self, relative: &str) -> Result<Entry, String> {
         let path = self.resolve(relative)?;
         fs::create_dir(path).map_err(message)?;
-        Ok(Entry {
-            path: relative.to_owned(),
-            folder: true,
-            size: 0,
-            read_only: false,
-        })
+        Ok(Entry::new(relative.to_owned(), true, None))
     }
 }
 

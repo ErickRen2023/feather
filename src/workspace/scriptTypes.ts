@@ -47,6 +47,10 @@ export class ScriptTypes {
     private enabled: (path: string) => boolean,
     private pinned: (path: string) => boolean = () => false,
   ) {}
+  invalidate() {
+    this.negative.clear()
+    this.changed()
+  }
   changed() {
     this.generation++
   }

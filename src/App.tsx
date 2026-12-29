@@ -81,6 +81,7 @@ import { PythonOutput, PythonRename } from './components/Python'
 import { isPython } from './workspace/python'
 import { Preferences } from './components/Preferences'
 
+const ExternalReview = lazy(() => import('./components/ExternalReview'))
 const GitPanel = lazy(() => import('./components/GitPanel'))
 const initialSettings = readSettings()
 setLocale(resolveLocale(initialSettings.language))
@@ -111,6 +112,7 @@ type Dialog =
   | 'go'
   | 'font'
   | 'git'
+  | 'external'
   | 'settings'
   | 'finder'
   | 'bookmarkList'
@@ -185,6 +187,8 @@ function Results() {
               </div>
             )}
           </>
+        ) : wb.resultsStale ? (
+          <div className="side-note">{tr('external.stale')}</div>
         ) : (
           matches.map((hit, i) => <ResultRow wb={wb} key={i} hit={hit} />)
         )}
@@ -260,7 +264,7 @@ function Status({
       )}
       {wb.indexing ? (
         <span>{tr('status.indexing')}</span>
-      ) : wb.partial ? (
+      ) : wb.indexLimited ? (
         <span title={tr('status.limitedHint')}>{tr('status.limited')}</span>
       ) : null}
       {!!wb.maven?.poms.length && !wb.maven.trusted && !wb.maven.open && (
@@ -294,7 +298,7 @@ function Status({
           ) : dirty(b) ? (
             <>
               <i className="dot" />
-              {wb.canAutoSave ? tr('status.pending') : tr('status.unsaved')}
+              {wb.canAutoSave && !b.manualSave ? tr('status.pending') : tr('status.unsaved')}
             </>
           ) : (
             <>
@@ -504,7 +508,7 @@ export default function App() {
     const title = (b ? fileName(b.path) + ' — ' : '') + wb.project.name + ' — Feather'
     document.title = title
     if (desktop) void getCurrentWindow().setTitle(title)
-  }, [b, wb.project.name])
+  }, [b, b?.path, wb.project.name])
   function run(action: Action, pos?: number, pane = wb.current) {
     const view = wb.editor
     if (action === 'accept') return !!view?.hasFocus && acceptCompletion(view)
@@ -640,6 +644,7 @@ export default function App() {
   useEffect(() => {
     const flush = () => void wb.flushAutoSave()
     const checkPython = () => {
+      void wb.checkDisk()
       if (wb.python?.runtime || wb.python?.projectVenv) void wb.python.discover()
     }
     window.addEventListener('focus', checkPython)
@@ -1021,6 +1026,7 @@ export default function App() {
               )
             }
             settings={settings}
+            compare={() => setDialog('external')}
             close={closeTabs}
             menu={(name, x, y, tab, group, pos) =>
               setPopup({
@@ -1290,6 +1296,11 @@ export default function App() {
             )}
           </div>
         </div>
+      )}
+      {dialog === 'external' && (
+        <Suspense fallback={<div className="overlay" />}>
+          <ExternalReview wb={wb} close={dismiss} />
+        </Suspense>
       )}
       {dialog === 'git' && (
         <Suspense fallback={<div className="overlay" />}>

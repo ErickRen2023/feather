@@ -89,10 +89,15 @@ test.describe('disk recovery', () => {
       const saved = '\ufeffconst 城市 = "🌤"\r\n'
       await expect.poll(() => readFileSync(file, 'utf8')).toBe(saved)
       for (const failure of ['external', 'denied', 'deleted']) {
+        // The watcher now reloads clean tabs. Establish an unsaved edit
+        // before the external operation to exercise the save-conflict path.
+        await editor(page).focus()
+        await page.keyboard.press(mod + '+a')
+        await page.keyboard.insertText('const draft = "' + failure + '"')
         if (failure === 'external') writeFileSync(file, 'other')
         if (failure === 'denied') chmodSync(file, 0o444)
         if (failure === 'deleted') unlinkSync(file)
-        await replace(page, 'const draft = "' + failure + '"')
+        await page.keyboard.press(mod + '+s')
         await expect(page.locator('.save-status button')).toBeVisible()
         await expect(editor(page)).toHaveText('const draft = "' + failure + '"')
         if (failure === 'deleted') expect(() => readFileSync(file)).toThrow()

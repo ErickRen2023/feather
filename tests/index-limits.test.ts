@@ -49,6 +49,24 @@ it.each([-1, 0, 1])('checks the 500000-character analysis boundary %d', async (d
   expect(vi.mocked(wb.client.update).mock.calls.length).toBe(delta <= 0 ? 1 : 0)
 })
 
+it.each([500000, 500001])(
+  'respects the data analysis limit on explicit navigation at %d',
+  async (size) => {
+    const storage = project([size])
+    const path = 'part.json'
+    storage.entries[0].path = path
+    const wb = new Workbench(false, [], storage)
+    await wb.open(path)
+    const request = vi.spyOn(wb.services, 'request').mockResolvedValue([])
+    vi.mocked(wb.client.update).mockClear()
+    await wb.navigate(0)
+    expect(request).toHaveBeenCalledTimes(size === 500000 ? 1 : 0)
+    expect(wb.client.update).toHaveBeenCalledTimes(size === 500000 ? 1 : 0)
+    expect(wb.analysisPaused).toBe(size > 500000)
+    if (size > 500000) expect(wb.message).toBe('Code analysis is paused for large files')
+  },
+)
+
 it.each([-1, 0, 1])('checks the 800-candidate index boundary %d', async (delta) => {
   const wb = new Workbench(false, [], project(Array(800 + delta).fill(1)))
   await vi.runAllTimersAsync()

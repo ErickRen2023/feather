@@ -244,6 +244,7 @@ export function Finder({ wb, close }: { wb: Workbench; close: () => void }) {
   useEffect(() => {
     if (!bySymbol) return
     let current = true
+    setSymbols([])
     wb.sync()
     void wb.services
       .request('workspaceSymbols', '', 0, q)
@@ -254,7 +255,7 @@ export function Finder({ wb, close }: { wb: Workbench; close: () => void }) {
     return () => {
       current = false
     }
-  }, [bySymbol, q, wb])
+  }, [bySymbol, q, wb, wb.searchRevision, wb.indexing])
   const list = bySymbol
     ? symbols
     : [

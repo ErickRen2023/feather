@@ -1,12 +1,19 @@
 import { browserTypes } from './scriptTypes'
+import { MAX_ENTRIES, MAX_SIZE, ignored } from './filePolicy'
 import { tr } from '../i18n'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { fileName, parent } from '../language/model'
 
 export const desktop = isTauri()
 export const mac = /mac/i.test(navigator.platform)
-export type Entry = { path: string; folder: boolean; size: number; readOnly?: boolean }
-type Listing = { entries: Entry[]; truncated?: boolean; branch?: string }
+export type Entry = {
+  path: string
+  folder: boolean
+  size: number
+  readOnly?: boolean
+  stamp?: string
+}
+export type Listing = { entries: Entry[]; truncated?: boolean; branch?: string }
 type NativeProject = Listing & {
   name: string
   id: number
@@ -14,7 +21,13 @@ type NativeProject = Listing & {
   bookmark_id: string
   root: string | null
 }
+export type FileChanges = { paths: string[]; full: boolean; git: boolean }
+export type WebSource =
+  FileSystemDirectoryHandle | FileSystemFileHandle | Map<string, File | string | null>
 export type Storage = Listing & {
+  webSource?: WebSource
+  changes?: () => Promise<FileChanges>
+  stat?: (paths: string[]) => Promise<Entry[]>
   nativeId?: number
   root?: string | null
   bookmarkId?: string
@@ -29,27 +42,7 @@ export type Storage = Listing & {
   mkdir: (path: string) => Promise<void>
   list: () => Promise<Listing>
 }
-export const MAX_SIZE = 5 * 1024 * 1024
-const ignored = new Set([
-  '.git',
-  '.hg',
-  '.svn',
-  '.idea',
-  '.gradle',
-  '.venv',
-  '.conda',
-  'venv',
-  '.DS_Store',
-  'node_modules',
-  'dist',
-  'build',
-  '__pycache__',
-  '.pytest_cache',
-  '.ruff_cache',
-  '.mypy_cache',
-  '.next',
-  'target',
-])
+export { MAX_SIZE }
 const example = import.meta.glob(['/examples/nimbus/**/*', '!/examples/nimbus/**/target/**'], {
   eager: true,
   query: '?raw',
@@ -123,6 +116,7 @@ export function exampleStorage(): Storage {
     name: 'nimbus',
     bookmarkId: 'example',
     mode: 'example',
+    webSource: files,
     list: async () => list(),
     async read(path) {
       const text = files.get(path)
@@ -154,6 +148,8 @@ async function chooseNative(source: OpenSource): Promise<Storage | null> {
   return {
     ...info,
     nativeId: id,
+    changes: () => invoke('project_changes', { id }),
+    stat: (paths) => invoke('project_entries', { id, paths }),
     bookmarkId: example ? 'example' : info.bookmark_id,
     git: example || info.single ? undefined : (request) => invoke('git_action', { id, request }),
     mode: example ? 'example' : 'disk',
@@ -207,7 +203,7 @@ async function chooseBrowser(single: boolean): Promise<Storage> {
           if (child.kind === 'directory' && child.name === 'conda-meta') return
         }
       }
-      if (entries.length >= 30000) {
+      if (entries.length >= MAX_ENTRIES) {
         truncated = true
         return
       }
@@ -227,14 +223,32 @@ async function chooseBrowser(single: boolean): Promise<Storage> {
     await visit(root, single ? root.name : '')
     return { entries, truncated }
   }
-  const read = async (path: string) => readWebFile(await handles.get(path)!.getFile())
+  // Search can discover a file beyond the initial tree window. Resolve it
+  // through the granted handle, including after external atomic replacement.
+  async function lookup(path: string) {
+    if (root.kind === 'file') {
+      if (path !== root.name) throw Error(tr('file.invalidPath'))
+      return root
+    }
+    if (!root.getFileHandle && handles.has(path)) return handles.get(path)!
+    const parts = path.split('/')
+    if (parts.some((p) => !p || p === '.' || p === '..' || p === '.git'))
+      throw Error(tr('file.invalidPath'))
+    let dir = root
+    for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part)
+    const handle = await dir.getFileHandle(parts.at(-1)!)
+    handles.set(path, handle)
+    return handle
+  }
+  const read = async (path: string) => readWebFile(await (await lookup(path)).getFile())
   return {
     ...(await list()),
     mode: 'disk',
+    webSource: root,
     single,
     name: root.name,
     typeFiles: root.kind === 'directory' ? (names) => browserTypes(root, names) : undefined,
-    readImage: (path) => handles.get(path)!.getFile(),
+    readImage: async (path) => (await lookup(path)).getFile(),
     read,
     list,
     async write(path, text, original) {
@@ -248,7 +262,10 @@ async function chooseBrowser(single: boolean): Promise<Storage> {
           if (existing) throw Error(tr('file.exists'))
           handle = await dir.getFileHandle(fileName(path), { create: true })
           handles.set(path, handle)
-        } else if ((await read(path)) !== original) throw Error(tr('file.changed'))
+        } else {
+          if ((await read(path)) !== original) throw Error(tr('file.changed'))
+          handle = handles.get(path)
+        }
         const stream = await handle!.createWritable()
         await stream.write(text)
         await stream.close()
@@ -301,6 +318,7 @@ function importFiles(single: boolean): Promise<Storage | null> {
           ...data,
           name,
           mode: 'import',
+          webSource: files,
           single,
           list,
           async readImage(path) {

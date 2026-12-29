@@ -29,6 +29,12 @@ for (const [family, suffixes] of Object.entries({
   for (const suffix of suffixes.split(' ')) families[suffix] = family
 export const family = (path: string) => families[ext(path)] ?? ext(path)
 
+// Keep Java library snapshots available inside their own editor. Cross-file
+// attachment lookups must go through javac with the caller's classpath.
+export function localCandidate(origin: string, candidate: string) {
+  return origin === candidate || !candidate.includes(':/') || family(origin) !== 'java'
+}
+
 export const isScript = (path: string) => ['js', 'vue'].includes(family(path))
 export type Location = { path: string; from: number; to: number }
 export type SymbolInfo = Location & {
@@ -79,6 +85,7 @@ export type LocalProblem = Omit<Issue, 'message'> &
     | { code: 'java.incompatible'; actual: string; expected: string }
   )
 export type RequestMap = {
+  anchor: Location | undefined
   related: import('./related').RelatedHit[]
   resolve: SymbolInfo | undefined
   definition: Location[]

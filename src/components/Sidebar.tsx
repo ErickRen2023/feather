@@ -1,6 +1,8 @@
+import { SearchPanel } from './SearchPanel'
+import { defaults } from '../workspace/searchModel'
 import { ExternalLibraries } from './ExternalLibraries'
 import { tr, locale, type Locale } from '../i18n'
-import { useState, useEffect, useLayoutEffect, memo, useMemo, useRef } from 'react'
+import { useState, useEffect, memo, useMemo, useRef } from 'react'
 import {
   ChevronRight,
   ChevronsDownUp,
@@ -12,6 +14,7 @@ import {
   Bookmark,
   X,
   LocateFixed,
+  TriangleAlert,
 } from 'lucide-react'
 import { DirIcon, FileIcon, Tool } from './Icons'
 import { Outline } from './Outline'
@@ -25,6 +28,7 @@ type TreeProps = {
   language: Locale
   wb: Workbench
   entries: Entry[]
+  goRevision?: number
   active?: string
   expanded: string
   modified: string
@@ -146,28 +150,8 @@ type Props = {
   setQuery: (q: string) => void
 }
 export function Sidebar({ wb, choose, openMenu, query, setQuery, keymap, pickBookmark }: Props) {
-  const [sensitive, setSensitive] = useState(false)
-  const input = useRef<HTMLInputElement>(null)
-  const matches = useMemo(() => {
-    const hits: Location[] = []
-    const needle = sensitive ? query : query.toLowerCase()
-    if (!needle || wb.panel !== 'search') return hits
-    for (const [path, text] of wb.documents) {
-      const hay = sensitive ? text : text.toLowerCase()
-      let pos = -1
-      while ((pos = hay.indexOf(needle, pos < 0 ? 0 : pos + needle.length)) >= 0) {
-        hits.push({ path, from: pos, to: pos + query.length })
-        if (hits.length === 150) return hits
-      }
-    }
-    return hits
-  }, [query, wb, sensitive, wb.panel, wb.active?.text, wb.indexing, wb.documents.size])
-  useLayoutEffect(() => {
-    if (wb.panel === 'search') {
-      input.current?.focus()
-      input.current?.select()
-    }
-  }, [wb.panel])
+  const [options, setOptions] = useState(defaults)
+  useEffect(() => setOptions(defaults), [wb.project])
   if (!wb.panel) return null
   const titles = {
     project: tr('panel.project'),
@@ -221,11 +205,18 @@ export function Sidebar({ wb, choose, openMenu, query, setQuery, keymap, pickBoo
         )}
         <Tool icon={Minus} label={tr('panel.hide')} onClick={() => wb.toggle(wb.panel!)} />
       </div>
+      {wb.panel === 'project' && wb.project.truncated && (
+        <div className="side-note tree-warning" role="status">
+          <TriangleAlert size={15} />
+          {wb.treeWarning}
+        </div>
+      )}
       {wb.panel === 'project' && (
         <Tree
           language={locale()}
           wb={wb}
           entries={wb.project.entries}
+          goRevision={wb.go?.revision}
           expanded={[...wb.expanded].join('\n')}
           active={wb.active?.path}
           modified={wb.tabs
@@ -236,34 +227,13 @@ export function Sidebar({ wb, choose, openMenu, query, setQuery, keymap, pickBoo
         />
       )}
       {wb.panel === 'search' && (
-        <>
-          <div className="side-input">
-            <Search size={16} />
-            <input
-              aria-label={tr('panel.search')}
-              value={query}
-              ref={input}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={tr('search.project')}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && matches[0]) void wb.open(matches[0].path, matches[0])
-              }}
-            />
-            <Tool label={tr('search.case')} active={sensitive} onClick={() => setSensitive(!sensitive)}>
-              Aa
-            </Tool>
-          </div>
-          <div className="side-note">
-            {query
-              ? tr('search.matches', { count: matches.length + (matches.length === 150 ? '+' : '') })
-              : tr('search.indexed', { count: wb.documents.size })}
-          </div>
-          <div className="scroll">
-            {matches.map((hit) => (
-              <ResultRow key={hit.path + ':' + hit.from} wb={wb} hit={hit} />
-            ))}
-          </div>
-        </>
+        <SearchPanel
+          wb={wb}
+          query={query}
+          setQuery={setQuery}
+          options={options}
+          setOptions={setOptions}
+        />
       )}
       {wb.panel === 'structure' && (
         <div className="scroll">

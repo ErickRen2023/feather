@@ -1,5 +1,5 @@
 import type { Message } from '../i18n'
-import { ext, family, fileName, type Location } from './model'
+import { ext, family, fileName, localCandidate, type Location } from './model'
 import type { ProjectIndex } from './indexer'
 import type { ScriptService } from './typescript'
 
@@ -56,7 +56,14 @@ export function relatedLocations(
   if (scope !== 'symbols') {
     const name = stem(path)
     for (const file of index.contents.keys()) {
-      if (!name || file === path || stem(file) !== name || hits.some((h) => h.path === file)) continue
+      if (
+        !name ||
+        file === path ||
+        !localCandidate(path, file) ||
+        stem(file) !== name ||
+        hits.some((h) => h.path === file)
+      )
+        continue
       const pair = family(file) === family(path)
       const component =
         /^(js|css|less|scss|html|vue|svelte)$/.test(family(path)) &&

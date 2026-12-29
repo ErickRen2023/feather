@@ -27,7 +27,7 @@ export function buildBridge() {
 }
 
 export function nativeSession(dir: string, config?: string, env: NodeJS.ProcessEnv = process.env) {
-  const child = spawn(bridge, config ? [dir, config] : [dir], {
+  const child = spawn(process.env.FEATHER_BENCH_BRIDGE ?? bridge, config ? [dir, config] : [dir], {
     env,
     stdio: ['pipe', 'pipe', 'inherit'],
   })
@@ -51,7 +51,7 @@ export function nativeSession(dir: string, config?: string, env: NodeJS.ProcessE
       child.stdin.write(JSON.stringify({ ticket, cmd, ...args }) + '\n')
     })
   }
-  return { request, close: () => child.stdin.end() }
+  return { pid: child.pid, request, close: () => child.stdin.end() }
 }
 
 export async function connectDesktop(

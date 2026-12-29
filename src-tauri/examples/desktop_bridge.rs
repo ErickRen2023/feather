@@ -30,6 +30,8 @@ use serde_json::{json, Value};
 
 struct Desktop {
     root: project::Root,
+    watch: project::watch::Service,
+    search: project::search::Service,
     java: java::Service,
     maven: maven::Service,
     go: go::Service,
@@ -45,12 +47,17 @@ fn handle(desktop: &Desktop, input: Value) -> Result<Value, String> {
     let path = input["path"].as_str().unwrap_or_default();
     let output = match input["cmd"].as_str().unwrap_or_default() {
         "set_language" => Value::Null,
-        "list_project" | "choose_project" => json!(root.list()?),
-        "open_example" => {
-            root.seed_example(
-                serde_json::from_value(input["files"].clone()).map_err(|e| e.to_string())?,
-            )?;
-            json!(root.list()?)
+        "list_project" => json!(root.list()?),
+        "choose_project" | "open_example" => {
+            if input["cmd"] == "open_example" {
+                root.seed_example(
+                    serde_json::from_value(input["files"].clone()).map_err(|e| e.to_string())?,
+                )?;
+            }
+            let (snapshot, live) = project::watch::snapshot(root)?;
+            desktop.watch.install(root.id, live);
+            desktop.search.reset(root.id);
+            json!(snapshot)
         }
         "java_jdk" => {
             let request =
@@ -110,6 +117,20 @@ fn handle(desktop: &Desktop, input: Value) -> Result<Value, String> {
         "script_types" => json!(root.script_types(
             serde_json::from_value(input["paths"].clone()).map_err(|e| e.to_string())?
         )?),
+        "project_changes" => json!(desktop.watch.next(root)?),
+        "project_entries" => json!(root
+            .entries(serde_json::from_value(input["paths"].clone()).map_err(|e| e.to_string())?)?),
+        "search_project" => json!(desktop.search.next(
+            root.clone(),
+            input["token"].as_u64().unwrap(),
+            serde_json::from_value(input["request"].clone()).map_err(|e| e.to_string())?
+        )?),
+        "cancel_search" => {
+            desktop
+                .search
+                .cancel(root.id, input["token"].as_u64().unwrap());
+            Value::Null
+        }
         "read_file" => json!(root.read(path)?),
         "read_image" => json!(root.read_image(path)?),
         "write_file" => {
@@ -129,10 +150,13 @@ fn main() {
     use std::io::{BufRead, Write};
     let dir = std::env::args_os().nth(1).expect("test repository");
     let root = project::Root::new(dir.into(), false).unwrap();
+    // Like Tauri's application data directory, tool downloads and preferences
+    // must live outside the watched source tree.
+    let defaults = tempfile::tempdir().expect("temporary app data");
     let config = std::env::args_os()
         .nth(2)
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.directory().unwrap().join(".test-jdk"));
+        .unwrap_or_else(|| defaults.path().to_owned());
     let maven = maven::Service::default();
     maven.reset(root.id);
     let go = go::Service::default();
@@ -141,7 +165,13 @@ fn main() {
     python.reset(root.id);
     let reading = reading::Service::default();
     reading.reset(root.id);
+    let watch = project::watch::Service::default();
+    let search = project::search::Service::default();
+    watch.reset(root.id);
+    search.reset(root.id);
     let desktop = Desktop {
+        search,
+        watch,
         reading,
         python,
         root,
@@ -165,5 +195,7 @@ fn main() {
                 let _ = writeln!(std::io::stdout().lock(), "{response}");
             });
         }
+        desktop.watch.reset(0);
+        desktop.search.reset(0);
     });
 }

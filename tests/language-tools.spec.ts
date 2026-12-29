@@ -226,6 +226,61 @@ test('long document selection positions, nonzero scroll, tab switch and undo', a
   await expect(rows).toHaveText(lines)
 })
 
+for (const suffix of ['json', 'jsonc', 'yaml', 'xml', 'sql', 'mysql']) {
+  test(
+    'five MiB .' + suffix + ' pauses analysis but allows formatting, undo and save',
+    async ({ page: p }) => {
+      test.setTimeout(60000)
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'FeatherData-')))
+      try {
+        const path = 'items.' + suffix
+        const file = join(dir, path)
+        const rows = Array.from({ length: 2048 }, (_, i) => '杭州🪶' + i + 'x'.repeat(2480))
+        let text: string
+        if (suffix === 'xml') {
+          text = '<root  x ="1">\n' + rows.map((v) => '<item>' + v + '</item>').join('\n') + '\n</root>'
+        } else if (suffix === 'yaml') {
+          text = 'rows:\n' + rows.map((v) => '  - city:   ' + v).join('\n')
+        } else if (suffix === 'sql' || suffix === 'mysql') {
+          text = rows.map((v) => "select city from (select '" + v + "' as city) as t;").join('\n')
+        } else {
+          text =
+            (suffix === 'jsonc' ? '// QA\n' : '') +
+            '{"rows": [\n' +
+            rows.map((city) => JSON.stringify({ city })).join(',\n') +
+            '\n]}'
+        }
+        text += ' '.repeat(5 * 1024 * 1024 - Buffer.byteLength(text))
+        writeFileSync(file, text)
+        await connectDesktop(p, dir)
+        await p.addInitScript(() =>
+          localStorage.setItem('feather.prefs', JSON.stringify({ autoSave: false })),
+        )
+        await p.goto('/')
+        await p.locator('.tree-row[title="' + path + '"]').click()
+        await editor(p).focus()
+        await p.keyboard.press('F12')
+        await expect(p.locator('.toast')).toContainText('大文件模式已暂停代码分析')
+        await expect(p.locator('.reading-status')).toContainText('已暂停')
+        const dirty = p.locator('.tab.active.modified')
+        await p.keyboard.press(mod + '+Alt+l')
+        await expect(dirty).toBeVisible({ timeout: 20000 })
+        await p.keyboard.press(mod + '+z')
+        await expect(dirty).toHaveCount(0)
+        await p.keyboard.press(mod + '+ArrowDown')
+        await p.keyboard.press('Backspace')
+        await expect(dirty).toHaveCount(1)
+        await p.keyboard.press(mod + '+s')
+        await expect(dirty).toHaveCount(0)
+        expect(readFileSync(file).equals(Buffer.from(text.slice(0, -1)))).toBe(true)
+      } finally {
+        await p.close()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
+}
+
 test('formatted JSON crossing five MiB refuses to save, undo then edit below limit', async ({
   page: p,
 }) => {
